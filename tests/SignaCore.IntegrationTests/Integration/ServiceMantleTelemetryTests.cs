@@ -385,10 +385,31 @@ public sealed class ServiceMantleTelemetryTests : IAsyncLifetime
         await factory.DisposeAsync();
 
         // The ServiceMantle-registered providers - and with them their meter and activity
-        // listeners - were released with the host. A process-wide listener probe is not used:
+        // listeners - are released with the host. A process-wide listener probe is not used:
         // other test hosts in the same process legitimately listen to the same meter name.
-        Assert.True(IsDisposed(meterProvider));
-        Assert.True(IsDisposed(tracerProvider));
+        // WebApplicationFactory disposes the host while the entry point's RunAsync disposes the
+        // same host on its own thread. The service provider lets the first caller run the
+        // disposal and returns at once for the second, so the providers may still be releasing
+        // when DisposeAsync returns. Wait a bounded time instead of racing that disposal.
+        Assert.True(
+            await WaitUntilAsync(() => IsDisposed(meterProvider) && IsDisposed(tracerProvider), TimeSpan.FromSeconds(10)),
+            "The meter and tracer providers were not released within 10 seconds of stopping the host.");
+    }
+
+    private static async Task<bool> WaitUntilAsync(Func<bool> condition, TimeSpan timeout)
+    {
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (elapsed.Elapsed >= timeout)
+            {
+                return false;
+            }
+
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+
+        return true;
     }
 
     /// <summary>Reads the OpenTelemetry SDK provider's own disposal flag.</summary>
