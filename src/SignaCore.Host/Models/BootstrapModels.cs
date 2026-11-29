@@ -52,9 +52,6 @@ public sealed class BootstrapTestRequest
     /// </summary>
     [JsonPropertyName("masterKey")]
     public string? MasterKey { get; set; }
-
-    [JsonPropertyName("bootstrapCode")]
-    public string BootstrapCode { get; set; } = string.Empty;
 }
 
 public sealed class BootstrapTestResponse
