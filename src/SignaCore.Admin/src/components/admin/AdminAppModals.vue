@@ -55,7 +55,7 @@ const {
           <span>ⓘ</span>
           <p>
             Public 客户端不生成、不保存、不展示
-            Secret；授权码与 refresh 能力保持关闭，由后续任务开放。
+            Secret；授权码流程需要精确的 Redirect URI 与 PerApplication 受众，refresh token 需在策略里显式开启。
           </p>
         </div>
         <label

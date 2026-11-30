@@ -127,7 +127,7 @@ public sealed class OAuthClientAuthenticationHandler : AuthenticationHandler<Aut
             clientId,
             clientSecret,
             Context.RequestAborted);
-        if (!validation.IsSuccess || validation.App is null)
+        if (!validation.IsSuccess)
         {
             Logger.LogWarning(
                 "OAuth client authentication failed: ClientId={ClientId}, Reason={Reason}",

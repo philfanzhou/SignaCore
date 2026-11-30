@@ -22,13 +22,14 @@ public class GatewayAuthResult
     /// </para>
     /// </summary>
     [MemberNotNullWhen(false, nameof(ErrorMessage))]
+    [MemberNotNullWhen(true, nameof(App))]
     public bool IsSuccess { get; private set; }
 
     public string? ErrorMessage { get; private set; }
 
     public AppRegistrationEntity? App { get; private set; }
 
-    public static GatewayAuthResult Success(AppRegistrationEntity? app = null) => new()
+    public static GatewayAuthResult Success(AppRegistrationEntity app) => new()
     {
         IsSuccess = true,
         App = app

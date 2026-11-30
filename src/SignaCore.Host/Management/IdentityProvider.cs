@@ -40,7 +40,6 @@ internal sealed class IdentityProvider(
         var validator = validatorFactory.GetValidator(IdentityConstants.GrantTypePassword);
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypePassword,
             Username = username,
             Password = credentials.Password,
             CancellationToken = cancellationToken

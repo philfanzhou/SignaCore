@@ -180,7 +180,7 @@ public sealed class LoginAntiforgeryServiceTests : IDisposable
     {
         var service = CreateService();
         var secure = service.IssuePair(null);
-        var test = service.IssuePair(null, httpTest: true);
+        var test = service.IssuePair(null, plainHttp: true);
         Assert.True(service.IsValidPair(test.CookieValue, test.RequestToken, true));
         Assert.False(service.IsValidPair(test.CookieValue, test.RequestToken));
         Assert.False(service.IsValidPair(secure.CookieValue, secure.RequestToken, true));

@@ -64,19 +64,12 @@ public sealed class DatabaseOptions
             throw new InvalidOperationException("Database.ServerVersion is required for the selected provider.");
         }
 
-        var version = GetServerVersion();
-        switch (ProviderKind)
+        // ProviderKind already answered for SQLite above, so this is the PostgreSQL path.
+        if (GetServerVersion().Major < 15)
         {
-            case DatabaseProvider.PostgreSql:
-                if (version.Major < 15)
-                {
-                    throw new InvalidOperationException("PostgreSQL 15 or newer is required.");
-                }
-                ValidatePostgreSqlConnectionString();
-                break;
-            default:
-                throw new InvalidOperationException("Unsupported database provider.");
+            throw new InvalidOperationException("PostgreSQL 15 or newer is required.");
         }
+        ValidatePostgreSqlConnectionString();
     }
 
     private void ValidatePostgreSqlConnectionString()

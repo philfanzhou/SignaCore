@@ -454,9 +454,8 @@ public static class ServiceCollectionExtensions
         });
 
         // ---- Management bearer session lifecycle (#360 stage 2) ----
-        // The management bearer scheme validates through it; nothing issues a credential yet
-        // (#392), so no request can present one. CleanupWorker runs its expiry segment. Each
-        // operation uses its own non-retrying context, never the request-scoped one.
+        // The management bearer scheme validates through it; BearerSessionEndpoints issues and
+        // revokes the credentials. CleanupWorker runs its expiry segment. Each operation uses its own non-retrying context, never the request-scoped one.
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IManagementBearerSessionRepository, ManagementBearerSessionRepository>();
         services.AddSingleton<BearerSessionService>();

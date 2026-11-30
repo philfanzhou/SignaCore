@@ -29,7 +29,7 @@ public interface ILoginAntiforgeryService
     /// and already-rendered tabs keep validating; otherwise a fresh CSPRNG secret is generated and
     /// the caller must write <see cref="LoginAntiforgeryPair.CookieValue"/>.
     /// </summary>
-    LoginAntiforgeryPair IssuePair(string? existingCookieValue, bool httpTest = false);
+    LoginAntiforgeryPair IssuePair(string? existingCookieValue, bool plainHttp = false);
 
     /// <summary>
     /// Validates a submitted pair: both values must unprotect under their own sub-purpose and the
@@ -37,7 +37,7 @@ public interface ILoginAntiforgeryService
     /// foreign purpose payload, a swapped or tampered value, malformed base64url — is simply
     /// <c>false</c>; the caller folds it into the single local 400 (<c>SC-19</c>).
     /// </summary>
-    bool IsValidPair(string cookieValue, string requestToken, bool httpTest = false);
+    bool IsValidPair(string cookieValue, string requestToken, bool plainHttp = false);
 }
 
 public sealed class LoginAntiforgeryService : ILoginAntiforgeryService
@@ -56,15 +56,15 @@ public sealed class LoginAntiforgeryService : ILoginAntiforgeryService
             LoginAntiforgeryDefaults.DataProtectionPurpose);
         _cookieProtector = root.CreateProtector("cookie");
         _requestProtector = root.CreateProtector("request");
-        var testRoot = dataProtectionProvider.CreateProtector(IdentityCookieProfile.HttpCsrfPurpose);
-        _httpCookieProtector = testRoot.CreateProtector("cookie");
-        _httpRequestProtector = testRoot.CreateProtector("request");
+        var httpRoot = dataProtectionProvider.CreateProtector(IdentityCookieProfile.HttpCsrfPurpose);
+        _httpCookieProtector = httpRoot.CreateProtector("cookie");
+        _httpRequestProtector = httpRoot.CreateProtector("request");
     }
 
-    public LoginAntiforgeryPair IssuePair(string? existingCookieValue, bool httpTest = false)
+    public LoginAntiforgeryPair IssuePair(string? existingCookieValue, bool plainHttp = false)
     {
-        var cookieProtector = httpTest ? _httpCookieProtector : _cookieProtector;
-        var requestProtector = httpTest ? _httpRequestProtector : _requestProtector;
+        var cookieProtector = plainHttp ? _httpCookieProtector : _cookieProtector;
+        var requestProtector = plainHttp ? _httpRequestProtector : _requestProtector;
         var existingSecret = TryUnprotect(cookieProtector, existingCookieValue);
         if (existingSecret is { Length: LoginAntiforgeryDefaults.SecretLength })
         {
@@ -84,10 +84,10 @@ public sealed class LoginAntiforgeryService : ILoginAntiforgeryService
             ReusedExistingCookie: false);
     }
 
-    public bool IsValidPair(string cookieValue, string requestToken, bool httpTest = false)
+    public bool IsValidPair(string cookieValue, string requestToken, bool plainHttp = false)
     {
-        var cookieSecret = TryUnprotect(httpTest ? _httpCookieProtector : _cookieProtector, cookieValue);
-        var requestSecret = TryUnprotect(httpTest ? _httpRequestProtector : _requestProtector, requestToken);
+        var cookieSecret = TryUnprotect(plainHttp ? _httpCookieProtector : _cookieProtector, cookieValue);
+        var requestSecret = TryUnprotect(plainHttp ? _httpRequestProtector : _requestProtector, requestToken);
         if (cookieSecret is null || requestSecret is null)
         {
             return false;

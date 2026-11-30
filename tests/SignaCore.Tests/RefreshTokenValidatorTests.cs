@@ -91,7 +91,6 @@ public class RefreshTokenValidatorTests
 
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypeRefreshToken,
             RefreshToken = "interactive_family_member_token",
             AppId = "app-1"
         });
@@ -137,7 +136,6 @@ public class RefreshTokenValidatorTests
 
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypeRefreshToken,
             RefreshToken = "valid_refresh_token",
             AppId = "app-1"
         });
@@ -182,7 +180,6 @@ public class RefreshTokenValidatorTests
 
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypeRefreshToken,
             RefreshToken = "expired_refresh_token"
         });
 
@@ -224,7 +221,6 @@ public class RefreshTokenValidatorTests
 
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypeRefreshToken,
             RefreshToken = "revoked_refresh_token"
         });
 
@@ -242,7 +238,6 @@ public class RefreshTokenValidatorTests
 
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypeRefreshToken,
             RefreshToken = ""
         });
 
@@ -261,7 +256,6 @@ public class RefreshTokenValidatorTests
 
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypeRefreshToken,
             RefreshToken = "nonexistent_token"
         });
 
@@ -300,7 +294,6 @@ public class RefreshTokenValidatorTests
 
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypeRefreshToken,
             RefreshToken = "valid_refresh_token",
             AppId = "app-1"
         });
@@ -322,7 +315,6 @@ public class RefreshTokenValidatorTests
 
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypeRefreshToken,
             RefreshToken = token.TokenValue,
             AppId = targetApp.AppId,
             App = targetApp
@@ -349,7 +341,6 @@ public class RefreshTokenValidatorTests
 
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypeRefreshToken,
             RefreshToken = token.TokenValue,
             AppId = targetApp.AppId,
             App = targetApp
@@ -376,7 +367,6 @@ public class RefreshTokenValidatorTests
                 : new Mock<IAppExchangeTrustRepository>().Object);
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypeRefreshToken,
             RefreshToken = token.TokenValue,
             AppId = targetApp.AppId,
             App = targetApp
@@ -405,8 +395,7 @@ public class RefreshTokenValidatorTests
         var target = new AppRegistrationEntity { Id = Guid.NewGuid(), AppId = "target" };
         var validator = CreateValidator(tokens.Object, accounts.Object, exchangeTrustRepository: TrustFrom(target.Id, token.AppId));
         var result = await validator.ValidateAsync(new ValidationRequest
-        {
-            GrantType = IdentityConstants.GrantTypeRefreshToken, RefreshToken = token.TokenValue,
+        { RefreshToken = token.TokenValue,
             AppId = target.AppId, App = target
         });
         Assert.False(result.IsSuccess);
@@ -453,7 +442,6 @@ public class RefreshTokenValidatorTests
 
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypeRefreshToken,
             RefreshToken = token.TokenValue,
             AppId = targetApp.AppId,
             App = targetApp
@@ -493,7 +481,6 @@ public class RefreshTokenValidatorTests
 
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypeRefreshToken,
             RefreshToken = token.TokenValue,
             AppId = targetApp.AppId,
             App = targetApp
@@ -577,7 +564,6 @@ public class RefreshTokenValidatorTests
         var validator = CreateValidator(tokenRepository.Object, accountRepository.Object, wechatAdmission.Object);
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypeRefreshToken,
             RefreshToken = token.TokenValue,
             AppId = app.AppId,
             App = app
@@ -621,7 +607,6 @@ public class RefreshTokenValidatorTests
         var validator = CreateValidator(tokenRepository.Object, accountRepository.Object, wechatAdmission.Object);
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypeRefreshToken,
             RefreshToken = token.TokenValue,
             AppId = app.AppId,
             App = app
@@ -665,7 +650,6 @@ public class RefreshTokenValidatorTests
             tokenRepository.Object, accountRepository.Object, smsAdmissionService: smsAdmission.Object);
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypeRefreshToken,
             RefreshToken = token.TokenValue,
             AppId = app.AppId,
             App = app
@@ -788,8 +772,7 @@ public class RefreshTokenValidatorTests
         return (new RefreshTokenValidator(tokens.Object, accounts.Object, trusts.Object, ldapAccounts.Object,
             directory.Object, new Mock<ISmsAdmissionService>().Object, new Mock<IWechatAdmissionService>().Object,
             CreateLogger()), new ValidationRequest
-            {
-                GrantType = IdentityConstants.GrantTypeRefreshToken, RefreshToken = token.TokenValue,
+            { RefreshToken = token.TokenValue,
                 AppId = app.AppId, App = app, CancellationToken = cancellation.Token
             });
     }
@@ -858,7 +841,6 @@ public class RefreshTokenValidatorTests
 
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypeRefreshToken,
             RefreshToken = token.TokenValue,
             AppId = app.AppId,
             App = app

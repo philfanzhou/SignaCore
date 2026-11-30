@@ -43,7 +43,7 @@ public sealed class GatewayAppAuthenticationHandler : AuthenticationHandler<Auth
             appId,
             appSecret,
             Context.RequestAborted);
-        if (!validation.IsSuccess || validation.App is null)
+        if (!validation.IsSuccess)
         {
             Logger.LogWarning(
                 "Gateway application authentication failed: AppId={AppId}, Reason={Reason}",

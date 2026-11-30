@@ -12,14 +12,12 @@ public interface IIdentityValidator
 
 public class ValidationRequest
 {
-    public string GrantType { get; set; } = string.Empty;
     public string? Username { get; set; }
     public string? Password { get; set; }
     public string? Phone { get; set; }
 
     /// <summary>
-    /// The SMS verification code or the WeChat code, interpreted according to
-    /// <see cref="GrantType"/>.
+    /// The SMS verification code or the WeChat code; each validator reads the member its own grant uses.
     /// </summary>
     public string? Code { get; set; }
 

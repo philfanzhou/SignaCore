@@ -87,11 +87,6 @@ public interface IIdentitySessionRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Deletes rows past the retention cutoff as one transactional unit and returns the deleted
-    /// count. A cancelled or failed run rolls the whole unit back; no reference is ever nulled to
-    /// enable a delete.
-    /// </summary>
-    /// <summary>
     /// Lists the identity sessions of one account, newest authentication first, paged. The
     /// account index backs the filter; the rows carry no credential, cookie, or token value.
     /// </summary>
@@ -106,6 +101,11 @@ public interface IIdentitySessionRepository
         Guid accountId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Deletes rows past the retention cutoff as one transactional unit and returns the deleted
+    /// count. A cancelled or failed run rolls the whole unit back; no reference is ever nulled to
+    /// enable a delete.
+    /// </summary>
     Task<int> RemoveExpiredBeforeAsync(
         DateTimeOffset cutoff,
         CancellationToken cancellationToken = default);

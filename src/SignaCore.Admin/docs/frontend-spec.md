@@ -14,7 +14,7 @@ The console provides administrative session management, user and application man
 
 ## Runtime branding
 
-`src/SignaCore.Host/Program.cs` reads `APP_TITLE`, injects it into the generated `index.html`, and sets `window.__APP_TITLE__`. The frontend uses that value for the browser title, navigation brand, login page, and session-check view. The canonical fallback is `SignaCore`.
+`src/SignaCore.Host/AdminSpa.cs` injects the title into the generated `index.html` and sets `window.__APP_TITLE__`: the normal host layers the `app.title` setting over it, the bootstrap/setup hosts read `APP_TITLE`. The frontend uses that value for the browser title, navigation brand, and login page. The canonical fallback is `SignaCore`.
 
 ## Navigation
 
@@ -22,13 +22,13 @@ The authenticated shell contains user, application, token, callback/policy, logi
 
 ## Authentication
 
-Login and logout go through the shared ServiceMantle management session (`/management/v1/session/login` and `/management/v1/session/logout`, both sent with the `X-ServiceMantle-Request` header); the session itself is read from `/api/admin/session/me`. The session cookie is non-persistent. The client centralizes unauthorized handling, returns to the login view on expiry, and never persists plaintext credentials or application secrets. Newly created or reset application secrets are displayed once in a dedicated secret modal.
+Login and logout go through the management bearer session (`POST /api/admin/session/bearer/login` and `POST /api/admin/session/bearer/logout`, both sent with the `X-ServiceMantle-Request` header); the session itself is read from `/api/admin/session/me` with the bearer. The bearer lives in memory only; nothing is restored from browser persistence on page load. The client centralizes unauthorized handling, returns to the login view on expiry, and never persists plaintext credentials or application secrets. Newly created or reset application secrets are displayed once in a dedicated secret modal.
 
 ## API areas
 
 | Area | Representative routes |
 | --- | --- |
-| Session | `/management/v1/session/login`, `/api/admin/session/me`, `/management/v1/session/logout` |
+| Session | `/api/admin/session/bearer/login`, `/api/admin/session/me`, `/api/admin/session/bearer/logout` |
 | Users | `/api/admin/users`, phone creation, remark/nickname/status updates |
 | Applications | `/api/admin/apps`, callback, SMS/LDAP policies, secret reset |
 | Security | token revocation, login history, and audit logs |

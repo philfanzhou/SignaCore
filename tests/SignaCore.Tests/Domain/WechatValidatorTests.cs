@@ -173,7 +173,6 @@ public class WechatValidatorTests
 
     private static ValidationRequest Request(WechatLoginMode mode) => new()
     {
-        GrantType = IdentityConstants.GrantTypeWechat,
         App = new AppRegistrationEntity { Id = AppId, AppId = "app-1", WechatLoginMode = mode },
         Code = "valid_code"
     };
