@@ -254,6 +254,10 @@ describe('admin application control plane', () => {
     mocks.api.createApp.mockResolvedValue({ appSecret: 'new-secret' })
     await state.createApp()
     expect(mocks.api.createApp).toHaveBeenCalledWith(expect.objectContaining({ ttlSeconds: -1 }))
+
+    state.appConfig.ttlSeconds = ''
+    await state.saveAppConfig()
+    expect(mocks.api.updateCallback).toHaveBeenLastCalledWith('orders', expect.objectContaining({ ttlSeconds: 0 }))
   })
 
   it('registers a public client without ever opening the secret modal', async () => {

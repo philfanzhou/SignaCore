@@ -27,7 +27,7 @@ const appTab = ref<AppTab>("overview");
 const appSaving = ref(false);
 const appConfig = reactive({
   callbackUrl: "",
-  ttlSeconds: 86400,
+  ttlSeconds: 86400 as number | "",
   isActive: true,
   ldapLoginMode: "Disabled" as AdminApp["ldapLoginMode"],
   smsLoginMode: "Disabled" as AdminApp["smsLoginMode"],
@@ -42,7 +42,7 @@ const appSavingNew = ref(false);
 const createAppForm = reactive({
   appName: "",
   callbackUrl: "",
-  ttlSeconds: 86400,
+  ttlSeconds: 86400 as number | "",
   clientType: "Confidential" as "Confidential" | "Public",
 });
 const appActionModal = ref<AppActionModal>(null);
@@ -104,9 +104,8 @@ async function loadApps() {
 // default; the console shows that state as 0, as the form hint says.
 const HOST_TTL_NEVER_EXPIRE = -1;
 
-function toHostTtlSeconds(value: number): number {
-  const seconds = Number(value);
-  return seconds === 0 ? HOST_TTL_NEVER_EXPIRE : Math.max(0, seconds || 0);
+function toHostTtlSeconds(value: number | ""): number {
+  return value === 0 ? HOST_TTL_NEVER_EXPIRE : Math.max(0, Number(value) || 0);
 }
 
 function syncAppForm(app: AdminApp) {

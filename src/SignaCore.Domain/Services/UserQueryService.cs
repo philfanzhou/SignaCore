@@ -121,6 +121,7 @@ public class UserQueryService : IUserQueryService
             .AsNoTracking()
             .Where(c => accountIds.Contains(c.AccountId))
             .OrderBy(c => c.CreatedAt)
+            .ThenBy(c => c.Id)
             .Select(c => new { c.AccountId, c.Username })
             .ToListAsync(cancellationToken);
         var credentials = credentialRows
