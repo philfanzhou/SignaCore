@@ -9,8 +9,8 @@ namespace SignaCore.Host.Management;
 
 /// <summary>
 /// Issues, validates, revokes, and cleans up management-only opaque bearer credentials
-/// (#360, stage 2). The management bearer authentication scheme validates through it; no
-/// endpoint issues or revokes a credential yet (#392).
+/// (#360, stage 2). The management bearer authentication scheme validates through it;
+/// BearerSessionEndpoints issue and revoke the credentials.
 /// <para>
 /// Every operation runs on a fresh <see cref="IdentityDbContext"/> built without the retrying
 /// execution strategy, never on the request-scoped business context: an issuance or revocation

@@ -12,11 +12,5 @@ internal sealed class SettingsSnapshotException : Exception
         Keys = keys;
     }
 
-    public SettingsSnapshotException(string message, IReadOnlyList<string> keys, Exception innerException)
-        : base(message, innerException)
-    {
-        Keys = keys;
-    }
-
     public IReadOnlyList<string> Keys { get; }
 }

@@ -105,7 +105,6 @@ public sealed class TokenIssuance
         var validator = _validatorFactory.GetValidator(request.GrantType);
         var validationResult = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = request.GrantType,
             Username = request.Username,
             Password = request.Password,
             Phone = request.Phone,

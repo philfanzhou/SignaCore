@@ -346,7 +346,7 @@ public sealed class AdminWechatLdapCancellationTests
             IsActive = true,
             CreatedAt = DateTimeOffset.UtcNow
         };
-        return new LdapProvisioningResult(account, credential, access, AccountCreated: true, AccessCreated: true);
+        return new LdapProvisioningResult(account, credential, access, AccountCreated: true);
     }
 
     private static async Task<AppRegistrationEntity> SeedAppAsync(IdentityDbContext context)

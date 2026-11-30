@@ -81,7 +81,7 @@ public sealed class LdapValidatorTests
                 LdapAccessApprovalSource.AutoProvision,
                 null,
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new LdapProvisioningResult(account, credential, access, true, true));
+            .ReturnsAsync(new LdapProvisioningResult(account, credential, access, true));
         fixture.LoginAttemptRepository.Setup(repository => repository.GetByUsernameAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new LoginAttemptEntity
             {
@@ -283,7 +283,7 @@ public sealed class LdapValidatorTests
                 It.IsAny<CancellationToken>(), It.IsAny<Func<LdapProvisioningResult, Task>?>()))
             .Callback<LdapDirectoryIdentity, AppRegistrationEntity, LdapAccessApprovalSource, Guid?, CancellationToken,
                 Func<LdapProvisioningResult, Task>?>((_, _, _, _, ct, _) => Observe("provision", ct))
-            .ReturnsAsync(new LdapProvisioningResult(account, credential, access, false, false));
+            .ReturnsAsync(new LdapProvisioningResult(account, credential, access, false));
         return fixture;
     }
 
@@ -324,7 +324,6 @@ public sealed class LdapValidatorTests
 
         public ValidationRequest Request(string username, CancellationToken cancellationToken = default) => new()
         {
-            GrantType = IdentityConstants.GrantTypeLdap,
             Username = username,
             Password = "Password1",
             AppId = App.AppId,

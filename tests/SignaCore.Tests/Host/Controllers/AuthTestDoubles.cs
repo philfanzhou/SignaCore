@@ -95,9 +95,6 @@ internal static class AuthTestDoubles
         return new AuthMetrics(meterFactory.Object);
     }
 
-    public static GatewayValidationService GatewayValidator(Mock<IAppRegistrationRepository> appRegRepoMock) =>
-        new(appRegRepoMock.Object);
-
     /// <summary>
     /// The administrator identity configuration, with the username defaulting to admin; individual
     /// tests override it through the username parameter.

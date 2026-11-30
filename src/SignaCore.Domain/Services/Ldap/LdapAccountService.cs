@@ -39,8 +39,7 @@ public sealed record LdapProvisioningResult(
     AccountEntity Account,
     LdapCredentialEntity Credential,
     AppLdapAccessEntity Access,
-    bool AccountCreated,
-    bool AccessCreated);
+    bool AccountCreated);
 
 public sealed class LdapAccountService : ILdapAccountService
 {
@@ -186,7 +185,6 @@ public sealed class LdapAccountService : ILdapAccountService
                     var access = await _dbContext.AppLdapAccesses.FirstOrDefaultAsync(item =>
                         item.AppRegistrationId == app.Id &&
                         item.LdapCredentialId == credential.Id, operationCancellationToken);
-                    var accessCreated = access == null;
                     if (access == null)
                     {
                         access = new AppLdapAccessEntity
@@ -209,7 +207,7 @@ public sealed class LdapAccountService : ILdapAccountService
                     }
 
                     var result = new LdapProvisioningResult(
-                        account, credential, access, accountCreated, accessCreated);
+                        account, credential, access, accountCreated);
                     if (beforeCommit is not null)
                     {
                         await beforeCommit(result);

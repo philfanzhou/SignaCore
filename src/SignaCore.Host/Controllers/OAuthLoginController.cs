@@ -480,7 +480,6 @@ public sealed partial class OAuthLoginController : ControllerBase
         var validator = _validatorFactory.GetValidator(IdentityConstants.GrantTypePassword);
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypePassword,
             Username = username,
             Password = password,
             CancellationToken = cancellationToken

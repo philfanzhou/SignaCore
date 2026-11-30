@@ -45,7 +45,7 @@ public class PasswordValidatorTests
             CreateDecoy(),
             CreateLogger());
 
-        var result = await validator.ValidateAsync(new ValidationRequest { GrantType = "password", Username = "testuser", Password = "password" });
+        var result = await validator.ValidateAsync(new ValidationRequest { Username = "testuser", Password = "password" });
 
         Assert.True(result.IsSuccess);
         Assert.Equal(IdentityConstants.AuthMethodPassword, result.AuthMethod);
@@ -75,7 +75,7 @@ public class PasswordValidatorTests
             CreateDecoy(),
             CreateLogger());
 
-        var result = await validator.ValidateAsync(new ValidationRequest { GrantType = "password", Username = "testuser", Password = "wrongpassword" });
+        var result = await validator.ValidateAsync(new ValidationRequest { Username = "testuser", Password = "wrongpassword" });
 
         Assert.False(result.IsSuccess);
         Assert.Equal("Wrong username or password", result.ErrorMessage);
@@ -103,7 +103,7 @@ public class PasswordValidatorTests
             CreateDecoy(),
             CreateLogger());
 
-        var result = await validator.ValidateAsync(new ValidationRequest { GrantType = "password", Username = "nonexistent", Password = "password" });
+        var result = await validator.ValidateAsync(new ValidationRequest { Username = "nonexistent", Password = "password" });
 
         Assert.False(result.IsSuccess);
         Assert.Equal("Wrong username or password", result.ErrorMessage);
@@ -123,7 +123,7 @@ public class PasswordValidatorTests
             CreateDecoy(),
             CreateLogger());
 
-        var result = await validator.ValidateAsync(new ValidationRequest { GrantType = "password", Username = "", Password = "" });
+        var result = await validator.ValidateAsync(new ValidationRequest { Username = "", Password = "" });
 
         Assert.False(result.IsSuccess);
         Assert.Equal("Username or password cannot be empty", result.ErrorMessage);
@@ -149,7 +149,7 @@ public class PasswordValidatorTests
             CreateDecoy(),
             CreateLogger());
 
-        var result = await validator.ValidateAsync(new ValidationRequest { GrantType = "password", Username = "inactiveuser", Password = "password" });
+        var result = await validator.ValidateAsync(new ValidationRequest { Username = "inactiveuser", Password = "password" });
 
         Assert.False(result.IsSuccess);
         Assert.Equal("Account is disabled", result.ErrorMessage);
@@ -184,7 +184,7 @@ public class PasswordValidatorTests
             CreateDecoy(),
             CreateLogger());
 
-        var result = await validator.ValidateAsync(new ValidationRequest { GrantType = "password", Username = "lockeduser", Password = "password" });
+        var result = await validator.ValidateAsync(new ValidationRequest { Username = "lockeduser", Password = "password" });
 
         Assert.False(result.IsSuccess);
         Assert.Contains("locked", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
@@ -232,7 +232,6 @@ public class PasswordValidatorTests
 
         var result = await validator.ValidateAsync(new ValidationRequest
         {
-            GrantType = IdentityConstants.GrantTypePassword,
             Username = "testuser",
             Password = "password"
         });
