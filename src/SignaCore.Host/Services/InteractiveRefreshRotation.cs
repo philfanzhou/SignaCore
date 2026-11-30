@@ -241,7 +241,7 @@ public sealed class InteractiveRefreshRotation(
         // IN-26: exactly one refresh_token value of the bounded ASCII shape. The malformed-input
         // contract is branch-wide per the canonical model; every valid-shape legacy presentation
         // still falls through to the legacy grant unchanged.
-        if (!TryReadSingleFormValue(form, "refresh_token", out var refreshToken)
+        if (!TokenRequestForm.TryReadSingleValue(form, "refresh_token", out var refreshToken)
             || !IsRefreshTokenShape(refreshToken))
         {
             return InteractiveRefreshDispatch.From(InteractiveRefreshRotationOutcome.Failure(
@@ -757,21 +757,6 @@ public sealed class InteractiveRefreshRotation(
             OAuthErrorCodes.ServerError,
             ServerErrorDescription,
             "server_error");
-
-    private static bool TryReadSingleFormValue(
-        IFormCollection form,
-        string name,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? value)
-    {
-        if (!form.TryGetValue(name, out var values) || values.Count != 1)
-        {
-            value = null;
-            return false;
-        }
-
-        value = values[0] ?? string.Empty;
-        return true;
-    }
 
     /// <summary>
     /// The <c>IN-26</c> shape: 1–256 printable ASCII characters, not whitespace-only — a value
