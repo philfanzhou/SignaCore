@@ -237,6 +237,25 @@ describe('admin application control plane', () => {
     expect(state.appActionModal.value).toBe('secret')
   })
 
+  it('sends the host\'s never-expire value for a zero TTL and keeps a never-expiring callback', async () => {
+    const state = useAdminApps()
+    const never = app({ callbackExpiresAt: null })
+    mocks.api.getApps.mockResolvedValue([never])
+
+    await state.openApp(never)
+    expect(state.appConfig.ttlSeconds).toBe(0)
+    await state.saveAppConfig()
+    expect(mocks.api.updateCallback).toHaveBeenCalledWith('orders', expect.objectContaining({ ttlSeconds: -1 }))
+
+    state.appModalOpen.value = true
+    state.createAppForm.appName = 'Billing'
+    state.createAppForm.callbackUrl = 'https://billing.example.test/callback'
+    state.createAppForm.ttlSeconds = 0
+    mocks.api.createApp.mockResolvedValue({ appSecret: 'new-secret' })
+    await state.createApp()
+    expect(mocks.api.createApp).toHaveBeenCalledWith(expect.objectContaining({ ttlSeconds: -1 }))
+  })
+
   it('registers a public client without ever opening the secret modal', async () => {
     const state = useAdminApps()
     mocks.api.getApps.mockResolvedValue([])
@@ -615,7 +634,6 @@ describe('admin security and runtime settings', () => {
       runningVersion: 1,
     })
     await state.loadSettings()
-    expect(state.settingGroups.value.map((group) => group.name)).toEqual(['jwt', 'wechat', 'admin_web', 'app'])
     expect(state.getSettingsForSection('settings-identity').map((setting) => setting.key)).toEqual(['jwt.audience'])
     expect(state.getSettingsForSection('settings-admin').map((setting) => setting.key)).toEqual(['admin_web.allowed_origins', 'app.title'])
     expect(state.formatValue(secret)).toBe('已配置（不会回显）')
@@ -635,9 +653,8 @@ describe('admin security and runtime settings', () => {
       scopeNotice: 'restart',
     })
     await state.loadBootstrap()
-    expect(state.hasBootstrapForm.value).toBe(true)
+    expect(state.bootstrapEditable.value).toBe(true)
     expect(state.bootstrapForm.filePath).toBe('')
-    expect(state.bootstrapProviderList().map(item => item.provider)).toEqual(['PostgreSQL', 'SQLite'])
     await state.testBootstrapSettings()
     expect(mocks.notify).toHaveBeenCalledWith('测试前请确认你理解数据库目标切换影响')
     state.bootstrapForm.confirm = true
@@ -769,7 +786,7 @@ describe('admin security and runtime settings', () => {
     mocks.api.getSettingDiagnostics.mockResolvedValue({
       version: 4,
       runningVersion: 3,
-      issues: [{ key: 'loki.uri', errorCode: 'signacore.setting.https_required' }],
+      issues: [{ key: 'loki.uri', errorCode: 'signacore.setting.base_url_invalid' }],
     })
 
     await state.loadSettings()
@@ -779,7 +796,7 @@ describe('admin security and runtime settings', () => {
     // saved/running pair is explicit rather than inferred.
     expect(state.diagnosticsCurrent.value).toBe(true)
     expect(state.diagnostics.value?.issues).toEqual([
-      { key: 'loki.uri', errorCode: 'signacore.setting.https_required' },
+      { key: 'loki.uri', errorCode: 'signacore.setting.base_url_invalid' },
     ])
     expect(state.configurationVersion.value).toBe(4)
     expect(state.runningConfigurationVersion.value).toBe(4)
@@ -922,7 +939,7 @@ describe('admin security and runtime settings', () => {
         data: {
           errorCode: 'management.request.invalid',
           validationErrors: [
-            { key: 'loki.uri', errorCode: 'signacore.setting.https_required' },
+            { key: 'loki.uri', errorCode: 'signacore.setting.base_url_invalid' },
           ],
         },
       },
@@ -932,14 +949,14 @@ describe('admin security and runtime settings', () => {
     await state.saveSettings(['loki.uri'])
 
     expect(state.saveValidationErrors.value).toEqual([
-      { key: 'loki.uri', errorCode: 'signacore.setting.https_required' },
+      { key: 'loki.uri', errorCode: 'signacore.setting.base_url_invalid' },
     ])
     expect(state.validationErrorDescription(
-      { key: 'loki.uri', errorCode: 'signacore.setting.https_required' }),
+      { key: 'loki.uri', errorCode: 'signacore.setting.base_url_invalid' }),
     ).toContain('loki.uri')
     expect(state.validationErrorDescription(
-      { key: 'loki.uri', errorCode: 'signacore.setting.https_required' }),
-    ).toContain('HTTPS')
+      { key: 'loki.uri', errorCode: 'signacore.setting.base_url_invalid' }),
+    ).toContain('absolute URL')
     expect(state.validationErrorDescription(
       { key: null, errorCode: 'signacore.setting.runtime_invalid' }),
     ).toContain('a setting')

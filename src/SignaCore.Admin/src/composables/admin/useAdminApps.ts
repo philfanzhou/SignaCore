@@ -100,12 +100,25 @@ async function loadApps() {
   );
 }
 
+// The host reads -1 as "never expires" and any other non-positive value as its one-hour
+// default; the console shows that state as 0, as the form hint says.
+const HOST_TTL_NEVER_EXPIRE = -1;
+
+function toHostTtlSeconds(value: number): number {
+  const seconds = Number(value);
+  return seconds === 0 ? HOST_TTL_NEVER_EXPIRE : Math.max(0, seconds || 0);
+}
+
 function syncAppForm(app: AdminApp) {
   Object.assign(appConfig, {
     callbackUrl: app.callbackUrl || "",
+    // A configured callback without an expiry never expires: keep it that way instead of
+    // turning the next save into a 24-hour one. Without a callback the TTL is a new-callback default.
     ttlSeconds: app.callbackExpiresAt
       ? Math.max(1, app.callbackExpiresAt - Math.floor(Date.now() / 1000))
-      : 86400,
+      : app.callbackUrl
+        ? 0
+        : 86400,
     isActive: app.isActive,
     ldapLoginMode: app.ldapLoginMode,
     smsLoginMode: app.smsLoginMode,
@@ -132,7 +145,7 @@ async function saveAppConfig() {
   try {
     await adminClient.updateCallback(selectedApp.value.appId, {
       callbackUrl: appConfig.callbackUrl.trim() || undefined,
-      ttlSeconds: Math.max(0, Number(appConfig.ttlSeconds) || 0),
+      ttlSeconds: toHostTtlSeconds(appConfig.ttlSeconds),
       isActive: appConfig.isActive,
     });
     await adminClient.updateLdapPolicy(
@@ -173,7 +186,7 @@ async function createApp() {
     const created = await adminClient.createApp({
       appName: createAppForm.appName.trim(),
       callbackUrl: createAppForm.callbackUrl.trim() || undefined,
-      ttlSeconds: Math.max(0, Number(createAppForm.ttlSeconds) || 0),
+      ttlSeconds: toHostTtlSeconds(createAppForm.ttlSeconds),
       clientType: createAppForm.clientType,
     });
     appModalOpen.value = false;
