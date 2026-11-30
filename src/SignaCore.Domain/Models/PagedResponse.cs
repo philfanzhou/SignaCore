@@ -31,5 +31,6 @@ public readonly record struct PageRequest(int Page, int PageSize)
         return new PageRequest(normalizedPage, Math.Min(requestedPageSize, MaxPageSize));
     }
 
-    public int Skip => (Page - 1) * PageSize;
+    // Total is an int, so even the largest result set is exhausted at this offset.
+    public int Skip => (int)Math.Min(((long)Page - 1) * PageSize, int.MaxValue);
 }

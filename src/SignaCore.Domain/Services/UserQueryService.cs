@@ -109,7 +109,7 @@ public class UserQueryService : IUserQueryService
     {
         var pagedAccounts = await query
             .OrderByDescending(account => account.CreatedAt)
-            .Skip((page - 1) * pageSize)
+            .Skip(new PageRequest(page, pageSize).Skip)
             .Take(pageSize)
             .ToListAsync(cancellationToken);
 
