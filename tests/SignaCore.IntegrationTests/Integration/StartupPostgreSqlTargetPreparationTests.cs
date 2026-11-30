@@ -181,14 +181,14 @@ public sealed class StartupPostgreSqlTargetPreparationTests
         var database = MissingDatabaseOptions(container, "signacore_startup_missing_cancel");
 
         // The first start creates the target and confirms it.
-        await StartupDatabase.EnsureDatabaseExistsAsync(database, TestContext.Current.CancellationToken);
+        await InstallationTestSupport.PrepareDatabaseAsync(database, TestContext.Current.CancellationToken);
         Assert.True(await DatabaseExistsAsync(container, "signacore_startup_missing_cancel"));
 
         // A cancelled start stops before observing and never deletes the created target.
         using var cancellation = new CancellationTokenSource();
         await cancellation.CancelAsync();
         await Assert.ThrowsAsync<OperationCanceledException>(() =>
-            StartupDatabase.EnsureDatabaseExistsAsync(database, cancellation.Token));
+            InstallationTestSupport.PrepareDatabaseAsync(database, cancellation.Token));
         Assert.True(await DatabaseExistsAsync(container, "signacore_startup_missing_cancel"));
 
         // The next start re-observes the existing target and proceeds into lock and migrations.
