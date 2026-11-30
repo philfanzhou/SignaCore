@@ -115,18 +115,31 @@ public class UserQueryService : IUserQueryService
 
         var accountIds = pagedAccounts.Select(a => a.Id).ToList();
 
-        var credentials = await _dbContext.PasswordCredentials
+        // ToDictionaryAsync throws on the second credential of one account; the model allows
+        // two, so project the first like the LDAP rows below.
+        var credentialRows = await _dbContext.PasswordCredentials
             .AsNoTracking()
             .Where(c => accountIds.Contains(c.AccountId))
-            .ToDictionaryAsync(c => c.AccountId, c => c.Username, cancellationToken);
+            .OrderBy(c => c.CreatedAt)
+            .Select(c => new { c.AccountId, c.Username })
+            .ToListAsync(cancellationToken);
+        var credentials = credentialRows
+            .GroupBy(item => item.AccountId)
+            .ToDictionary(group => group.Key, group => group.First().Username);
 
-        var phones = await _dbContext.UserLogins
+        var phoneRows = await _dbContext.UserLogins
             .AsNoTracking()
             .Where(l =>
                 accountIds.Contains(l.AccountId) &&
                 l.ProviderNameNormalized ==
                     IdentityValueNormalizer.Normalize(IdentityConstants.AuthMethodSms))
-            .ToDictionaryAsync(l => l.AccountId, l => l.ProviderUserId, cancellationToken);
+            // UserLoginEntity has no timestamp; the lowest id keeps the choice deterministic.
+            .OrderBy(l => l.Id)
+            .Select(l => new { l.AccountId, l.ProviderUserId })
+            .ToListAsync(cancellationToken);
+        var phones = phoneRows
+            .GroupBy(item => item.AccountId)
+            .ToDictionary(group => group.Key, group => group.First().ProviderUserId);
 
         var ldapRows = await _dbContext.LdapCredentials
             .AsNoTracking()

@@ -63,6 +63,11 @@ public class WechatApiClient : IWechatApiClient
 
             return result.OpenId;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The caller went away; a timeout (caller token intact) is still a failed sign-in below.
+            throw;
+        }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
         {
             // A failed sign-in has to be treatable as an authentication failure by the layer above,
