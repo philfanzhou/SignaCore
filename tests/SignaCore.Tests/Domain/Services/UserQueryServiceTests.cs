@@ -145,6 +145,17 @@ public class UserQueryServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task SearchUsersAsync_PageBeyondIntOffset_ReturnsEmptySliceAndTotal()
+    {
+        SeedAccount();
+
+        var (users, total) = await _service.SearchUsersAsync(null, null, int.MaxValue, 2);
+
+        Assert.Empty(users);
+        Assert.Equal(1, total);
+    }
+
+    [Fact]
     public async Task SearchUsersAsync_HasPassword_ReflectsPasswordCredential()
     {
         var passwordAccount = SeedAccount();
