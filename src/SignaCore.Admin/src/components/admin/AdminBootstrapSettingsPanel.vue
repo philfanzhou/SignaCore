@@ -10,7 +10,7 @@ const {
   bootstrapMessage,
   bootstrapError,
   bootstrapForm,
-  hasBootstrapForm,
+  bootstrapEditable,
   testBootstrapSettings,
   saveBootstrapSettings,
 } = useAdminSettings();
@@ -27,14 +27,14 @@ const {
       </div>
       <span
         class="status-pill"
-        :class="bootstrapRestarting ? 'amber' : hasBootstrapForm ? 'green' : 'amber'"
+        :class="bootstrapRestarting ? 'amber' : bootstrapEditable ? 'green' : 'amber'"
       >
         <i></i>{{
           bootstrapRestarting
             ? "正在重启"
             : bootstrapLoading
               ? "读取中"
-              : hasBootstrapForm
+              : bootstrapEditable
                 ? "可编辑"
                 : "不可编辑"
         }}
@@ -53,12 +53,12 @@ const {
         >Provider<input
           v-model="bootstrapForm.provider"
           class="console-input"
-          :disabled="!hasBootstrapForm" /></label
+          :disabled="!bootstrapEditable" /></label
       ><label
         >Server version<input
           v-model="bootstrapForm.serverVersion"
           class="console-input"
-          :disabled="!hasBootstrapForm" /></label
+          :disabled="!bootstrapEditable" /></label
       ><label class="wide-field"
         >当前 endpoint<input
           v-model="bootstrapForm.endpoint"
@@ -68,45 +68,45 @@ const {
         >Target SQLite database path (enter explicitly)<input
           v-model="bootstrapForm.filePath"
           class="console-input"
-          :disabled="!hasBootstrapForm" /></label
+          :disabled="!bootstrapEditable" /></label
       ><label
         >Host<input
           v-model="bootstrapForm.host"
           class="console-input"
-          :disabled="!hasBootstrapForm" /></label
+          :disabled="!bootstrapEditable" /></label
       ><label
         >Port<input
           v-model="bootstrapForm.port"
           class="console-input"
-          :disabled="!hasBootstrapForm" /></label
+          :disabled="!bootstrapEditable" /></label
       ><label
         >Database<input
           v-model="bootstrapForm.database"
           class="console-input"
-          :disabled="!hasBootstrapForm" /></label
+          :disabled="!bootstrapEditable" /></label
       ><label
         >Username<input
           v-model="bootstrapForm.username"
           class="console-input"
-          :disabled="!hasBootstrapForm" /></label
+          :disabled="!bootstrapEditable" /></label
       ><label
         >Password（只写）<input
           v-model="bootstrapForm.password"
           class="console-input"
           type="password"
-          :disabled="!hasBootstrapForm" /></label
+          :disabled="!bootstrapEditable" /></label
       ><label class="wide-field"
         >高级连接字符串（只写，填写后优先生效）<input
           v-model="bootstrapForm.connectionString"
           class="console-input"
           type="password"
-          :disabled="!hasBootstrapForm" /></label
+          :disabled="!bootstrapEditable" /></label
       ><label
         >目标 Master Key（只写，留空保留当前 key）<input
           v-model="bootstrapForm.masterKey"
           class="console-input"
           type="password"
-          :disabled="!hasBootstrapForm"
+          :disabled="!bootstrapEditable"
       /></label>
     </div>
     <div v-if="bootstrapSettings && !bootstrapRestarting" class="bootstrap-actions">
@@ -114,19 +114,19 @@ const {
         ><input
           v-model="bootstrapForm.confirm"
           type="checkbox"
-          :disabled="!hasBootstrapForm"
+          :disabled="!bootstrapEditable"
         />我确认数据库切换会修改引导文件并重启当前服务</label
       >
       <div>
         <button
           class="console-button secondary"
-          :disabled="!hasBootstrapForm || bootstrapTesting || bootstrapSaving"
+          :disabled="!bootstrapEditable || bootstrapTesting || bootstrapSaving"
           @click="testBootstrapSettings"
         >
           {{ bootstrapTesting ? "测试中…" : "测试连接" }}</button
         ><button
           class="console-button danger"
-          :disabled="!hasBootstrapForm || bootstrapTesting || bootstrapSaving"
+          :disabled="!bootstrapEditable || bootstrapTesting || bootstrapSaving"
           @click="saveBootstrapSettings"
         >
           {{ bootstrapSaving ? "保存中…" : "保存并重启" }}

@@ -31,7 +31,7 @@ const userSessions = ref<AdminIdentitySessionItem[]>([]);
 const userSessionsTotal = ref(0);
 const userSessionsLoading = ref(false);
 const userSessionRevokingId = ref("");
-const userMeta = reactive({ displayName: "", nickname: "", remark: "" });
+const userMeta = reactive({ nickname: "", remark: "" });
 const userMode = ref<"password" | "phone">("password");
 const userModalOpen = ref(false);
 const userSaving = ref(false);
@@ -191,7 +191,6 @@ function openUser(user: AdminUser) {
   selectedUser.value = user;
   userDrawerTab.value = "profile";
   Object.assign(userMeta, {
-    displayName: user.displayName || "",
     nickname: user.nickname || "",
     remark: user.remark || "",
   });

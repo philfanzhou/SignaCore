@@ -48,7 +48,7 @@ beforeEach(() => {
           expiresAtUtc: new Date(Date.now() + 15 * 60 * 1000).toISOString() }
       : path === '/api/admin/session/me'
         ? { accountId: 'a1', username: 'admin', isAuthenticated: true }
-        : { definitions: [], provider: 'SQLite' }
+        : { provider: 'SQLite' }
     return new Response(JSON.stringify(body), {
       status: 200, headers: { 'Content-Type': 'application/json' },
     })
@@ -71,12 +71,12 @@ describe('browser management transport', () => {
       expiresAtUtc: new Date(Date.now() + 15 * 60 * 1000).toISOString() })
     await client.getCurrentSession()
     await client.getBootstrapSettings()
-    await client.getSettingDefinitions()
+    await client.getSettingDiagnostics()
     await credentialFreeClient.get('/health/live')
 
     expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
       '/api/admin/session/bearer/login', '/api/admin/session/me', '/api/admin/bootstrap',
-      '/management/v1/settings/definitions', '/health/live',
+      '/management/v1/settings/diagnostics', '/health/live',
     ])
     for (const request of requests) {
       expect(request.credentials).toBe('omit')

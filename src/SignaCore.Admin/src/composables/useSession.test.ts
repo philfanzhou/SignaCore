@@ -58,8 +58,6 @@ async function signIn() {
 
 describe('Bearer-only management session', () => {
   it('starts without restoring a cookie or persisted token', () => {
-    useSession.restoreSession()
-    expect(useSession.checkingSession.value).toBe(false)
     expect(useSession.isAuthenticated.value).toBe(false)
     expect(currentCredential()).toBeNull()
     expect(mocks.getCurrentSession).not.toHaveBeenCalled()

@@ -15,7 +15,6 @@ import {
   type BootstrapUpdatePayload,
 } from "../../services/adminApi";
 import { handleApiError } from "../useSession";
-import { bootstrapProviderCatalog } from "../../utils/bootstrapProviders";
 import {
   buildPostgreSqlConnectionString,
   buildSqliteConnectionString,
@@ -113,8 +112,10 @@ const OtlpRemoveKey = "opentelemetry.otlp_endpoint";
 const settingErrorCodeDescriptions: Record<string, string> = {
   "signacore.setting.required":
     "A value for this key is required by the current combination of settings.",
-  "signacore.setting.https_required":
-    "The endpoint must be an absolute HTTPS URL without user info, query, or fragment.",
+  "signacore.setting.health_scheme_invalid":
+    "The health check scheme must be either http or https.",
+  "signacore.setting.missing":
+    "A stored value is missing for a key the current settings require.",
   "signacore.setting.runtime_invalid":
     "The stored value cannot be used as this kind of setting.",
   "signacore.setting.integer": "The value must be an integer.",
@@ -189,14 +190,6 @@ const changedSettings = computed(() =>
       : value !== (setting.value ?? "");
   }),
 );
-const settingGroups = computed(() => {
-  const map = new Map<string, AdminSettingValue[]>();
-  for (const setting of settings.value) {
-    const prefix = setting.key.split(".")[0] || "其他";
-    map.set(prefix, [...(map.get(prefix) ?? []), setting]);
-  }
-  return [...map.entries()].map(([name, items]) => ({ name, items }));
-});
 /** 两个版本都已知且不相等才算"待重启"；任一未知都不推断。 */
 const restartPending = computed(
   () =>
@@ -220,7 +213,7 @@ const lokiDisablePending = computed(() => {
 const otlpRemovalPending = computed(() =>
   pendingRemovals.value.has(OtlpRemoveKey),
 );
-const hasBootstrapForm = computed(() =>
+const bootstrapEditable = computed(() =>
   Boolean(bootstrapSettings.value?.editable),
 );
 
@@ -452,11 +445,6 @@ async function loadBootstrap() {
   }
 }
 
-/** The provider list is the one fixed catalog shared with the first-install form. */
-function bootstrapProviderList() {
-  return bootstrapProviderCatalog;
-}
-
 /**
  * The shared update entry accepts only a complete connection string: the advanced field wins when
  * set, otherwise the structured fields are assembled through the shared quoting helper so every
@@ -626,10 +614,9 @@ export function useAdminSettings() {
     bootstrapError,
     bootstrapForm,
     changedSettings,
-    settingGroups,
     getSettingsSection,
     getSettingsForSection,
-    hasBootstrapForm,
+    bootstrapEditable,
     formatValue,
     validationErrorDescription,
     loadSettings,
@@ -642,7 +629,6 @@ export function useAdminSettings() {
     saveSettings,
     discardSettings,
     loadBootstrap,
-    bootstrapProviderList,
     testBootstrapSettings,
     saveBootstrapSettings,
   };

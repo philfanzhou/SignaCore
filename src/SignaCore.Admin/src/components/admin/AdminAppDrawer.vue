@@ -352,7 +352,8 @@ const { tokenModalOpen } = useAdminSecurity();
               </div>
               <p v-if="isPublicClient" class="section-description">
                 Public clients have no secret. Register a Redirect URI and use a PerApplication
-                audience before enabling Authorization Code. Refresh tokens remain unavailable.
+                audience before enabling Authorization Code; refresh tokens are opt-in under the
+                policy below and need offline_access plus a bounded identity session.
               </p>
               <p v-if="oidcError" class="inline-error">
                 {{ oidcError }}

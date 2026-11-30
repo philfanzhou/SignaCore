@@ -217,16 +217,6 @@ describe('AdminApiClient', () => {
     expect(parseRunningVersion('9007199254740993')).toBeNull()
   })
 
-  it('reads the shared setting definitions', async () => {
-    const payload = { definitions: [] }
-    mocks.http.get.mockResolvedValue({ data: payload })
-
-    const result = await createAdminApiClient().getSettingDefinitions()
-
-    expect(mocks.http.get).toHaveBeenCalledWith('/management/v1/settings/definitions')
-    expect(result).toBe(payload)
-  })
-
   it('sends a versioned change batch to the shared update endpoint', async () => {
     mocks.http.post.mockResolvedValue({ data: { version: 3 } })
 
@@ -250,7 +240,7 @@ describe('AdminApiClient', () => {
       data: {
         version: 2,
         runningVersion: 1,
-        issues: [{ key: 'loki.uri', errorCode: 'signacore.setting.https_required' }],
+        issues: [{ key: 'loki.uri', errorCode: 'signacore.setting.base_url_invalid' }],
       },
     })
 
@@ -262,7 +252,7 @@ describe('AdminApiClient', () => {
     expect(result).toEqual({
       version: 2,
       runningVersion: 1,
-      issues: [{ key: 'loki.uri', errorCode: 'signacore.setting.https_required' }],
+      issues: [{ key: 'loki.uri', errorCode: 'signacore.setting.base_url_invalid' }],
     })
 
     // Versions beyond the safe-integer range become null — unknown, never rounded.
@@ -277,12 +267,12 @@ describe('AdminApiClient', () => {
     const parsed = parseSettingDiagnostics(
       '{"version":2,"runningVersion":1,"issues":[' +
       '{"key":null,"errorCode":"signacore.setting.runtime_invalid"},' +
-      '{"key":"loki.uri","errorCode":"signacore.setting.https_required"},' +
+      '{"key":"loki.uri","errorCode":"signacore.setting.base_url_invalid"},' +
       '{"key":"loki.uri"},' +
       '42]}')
     expect(parsed.issues).toEqual([
       { key: null, errorCode: 'signacore.setting.runtime_invalid' },
-      { key: 'loki.uri', errorCode: 'signacore.setting.https_required' },
+      { key: 'loki.uri', errorCode: 'signacore.setting.base_url_invalid' },
     ])
   })
 
@@ -290,11 +280,11 @@ describe('AdminApiClient', () => {
     expect(parseValidationErrors({
       errorCode: 'management.request.invalid',
       validationErrors: [
-        { key: 'loki.uri', errorCode: 'signacore.setting.https_required' },
+        { key: 'loki.uri', errorCode: 'signacore.setting.base_url_invalid' },
         { key: null, errorCode: 'signacore.setting.runtime_invalid' },
       ],
     })).toEqual([
-      { key: 'loki.uri', errorCode: 'signacore.setting.https_required' },
+      { key: 'loki.uri', errorCode: 'signacore.setting.base_url_invalid' },
       { key: null, errorCode: 'signacore.setting.runtime_invalid' },
     ])
 

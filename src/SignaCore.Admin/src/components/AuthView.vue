@@ -1,36 +1,11 @@
 <script setup lang="ts">
-import { appTitle, checkingSession, isAuthenticated, loggingIn, loginForm, handleLogin } from '../composables/useSession'
+import { appTitle, isAuthenticated, loggingIn, loginForm, handleLogin } from '../composables/useSession'
 import { I } from '../utils/icons'
 </script>
 
 <template>
-  <!-- 会话检查中 -->
-  <div v-if="checkingSession" class="auth-page">
-    <div class="auth-card">
-      <div class="auth-card-header">
-        <div class="auth-logo">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" v-html="I.idCard"></svg>
-        </div>
-        <div>
-          Welcome back
-          <div class="auth-card-header-sub">{{ appTitle }} Admin Console</div>
-        </div>
-      </div>
-      <div class="auth-card-body">
-        <div class="auth-loading">
-          <svg class="spinner auth-spinner" viewBox="0 0 50 50">
-            <circle cx="25" cy="25" r="20" fill="none" stroke="var(--primary)" stroke-width="4" stroke-linecap="round" stroke-dasharray="80" stroke-dashoffset="60">
-              <animateTransform attributeName="transform" type="rotate" from="0 25 25" to="360 25 25" dur="1s" repeatCount="indefinite" />
-            </circle>
-          </svg>
-          <div>Checking installation status...</div>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <!-- 未登录 -->
-  <div v-else-if="!isAuthenticated" class="auth-page">
+  <div v-if="!isAuthenticated" class="auth-page">
     <div class="auth-card">
       <div class="auth-card-header">
         <div class="auth-logo">

@@ -8,12 +8,11 @@ import {
   onCredentialExpired, publishCredential, SupersededSessionError,
 } from '../services/managementBearer'
 
-/* 标题来源：后端运行时按 APP_TITLE 环境变量注入 window.__APP_TITLE__（见 Host/Program.cs），
-   页面内所有标题与浏览器 tab 标题同源；缺省值为服务名 */
+/* 标题来源：正常宿主按 app.title 设置、初始化宿主按 APP_TITLE 环境变量注入 window.__APP_TITLE__
+   （见 Host/AdminSpa.cs），页面内所有标题与浏览器 tab 标题同源；缺省值为服务名 */
 const appTitle = window.__APP_TITLE__ || 'SignaCore'
 
 const isAuthenticated = ref(false)
-const checkingSession = ref(true)
 const loggingIn = ref(false)
 const session = ref<AdminSession | null>(null)
 let expiryTimer: ReturnType<typeof setTimeout> | undefined
@@ -49,12 +48,6 @@ function resetAdminState() {
   clearCredential()
   isAuthenticated.value = false
   session.value = null
-}
-
-function restoreSession() {
-  // A page load never restores a bearer from browser persistence or from a cookie.
-  resetAdminState()
-  checkingSession.value = false
 }
 
 function scheduleExpiry(generation: number, expiresAtMs: number) {
@@ -140,4 +133,4 @@ onCredentialExpired(() => {
 })
 
 /* 模块级导出，供域 composable 直接引用（单向依赖：域 → session） */
-export { appTitle, isAuthenticated, checkingSession, loggingIn, session, loginForm, isUnauthorized, handleApiError, resetAdminState, restoreSession, handleLogin, handleLogout, loginErrorMessage }
+export { appTitle, isAuthenticated, loggingIn, session, loginForm, handleApiError, resetAdminState, handleLogin, handleLogout }

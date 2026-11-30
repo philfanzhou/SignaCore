@@ -4,7 +4,7 @@ export {}
 
 declare global {
   interface Window {
-    /** Injected by the backend at runtime from the APP_TITLE env var (see Host/Program.cs). */
+    /** Injected by the backend at runtime from the app.title setting, or APP_TITLE on the bootstrap host (see Host/AdminSpa.cs). */
     __APP_TITLE__?: string
   }
 }

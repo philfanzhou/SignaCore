@@ -4,7 +4,7 @@ import AuthView from './components/AuthView.vue'
 import BootstrapView from './components/BootstrapView.vue'
 import SetupView from './components/SetupView.vue'
 import AdminConsole from './components/AdminConsole.vue'
-import { isAuthenticated, checkingSession, restoreSession } from './composables/useSession'
+import { isAuthenticated } from './composables/useSession'
 import { probeSetupStatus, setupPhase } from './composables/useSetup'
 import { bootstrapPhase, probeBootstrapStatus } from './composables/useBootstrap'
 
@@ -25,12 +25,8 @@ onMounted(async () => {
   needsSetup.value = await probeSetupStatus()
   bootstrapping.value = false
 
-  if (needsSetup.value) {
-    setupPhase.value = 'pending'
-    return
-  }
-
-  restoreSession()
+  if (needsSetup.value) setupPhase.value = 'pending'
+  // The signed-in state starts false; nothing is restored from browser persistence.
 })
 </script>
 
@@ -42,7 +38,7 @@ onMounted(async () => {
 
   <SetupView v-else-if="needsSetup" />
 
-  <AuthView v-else-if="checkingSession || !isAuthenticated" />
+  <AuthView v-else-if="!isAuthenticated" />
 
   <!-- 已登录主界面：全新信息架构与交互，真实数据仍由管理 API 驱动。 -->
   <AdminConsole v-else-if="isAuthenticated" />

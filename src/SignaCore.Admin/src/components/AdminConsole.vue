@@ -56,7 +56,6 @@ const activeView = ref<ViewKey>("overview");
 const navOpen = ref(false);
 const sessionModalOpen = ref(false);
 const initialLoading = ref(true);
-const consoleError = ref("");
 const { toast } = useAdminFeedback();
 const usersDomain = useAdminUsers();
 const appsDomain = useAdminApps();
@@ -86,15 +85,13 @@ function navigate(view: ViewKey) {
 
 async function loadInitial() {
   initialLoading.value = true;
-  consoleError.value = "";
-  const results = await Promise.allSettled([
+  // Every loader reports its own failure inside its domain; none rethrows.
+  await Promise.all([
     usersDomain.loadUsers(),
     appsDomain.loadApps(),
     settingsDomain.loadSettings(),
     settingsDomain.loadBootstrap(),
   ]);
-  if (results.every((result) => result.status === "rejected"))
-    consoleError.value = "核心管理数据暂时无法加载，请检查会话和服务状态。";
   initialLoading.value = false;
 }
 
@@ -204,14 +201,6 @@ onUnmounted(() => {
         <div v-if="initialLoading" class="console-loading-page" role="status">
           <span class="console-spinner"></span>
           <p>正在读取管理目录…</p>
-        </div>
-        <div v-else-if="consoleError" class="console-state error-state">
-          <div class="console-state-icon">!</div>
-          <h2>管理数据不可用</h2>
-          <p>{{ consoleError }}</p>
-          <button class="console-button primary" @click="loadInitial">
-            重新加载
-          </button>
         </div>
         <template v-else
           ><AdminOverviewView

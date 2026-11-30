@@ -50,9 +50,6 @@ const redirectUriDraft = ref("");
 const postLogoutUriDraft = ref("");
 
 const isPublicClient = computed(() => oidcConfig.value.clientType === "Public");
-const interactiveEnabled = computed(
-  () => oidcConfig.value.allowAuthorizationCode,
-);
 
 function syncPolicyForm(config: AdminAppOidc) {
   Object.assign(oidcPolicyForm, {
@@ -83,11 +80,6 @@ export function useAdminAppOidc(selectedApp: Ref<AdminApp | null>) {
     redirectUriDraft.value = "";
     postLogoutUriDraft.value = "";
     oidcError.value = "";
-  }
-
-  async function reloadOidc() {
-    if (!selectedApp.value) return;
-    await loadOidc(selectedApp.value.appId);
   }
 
   async function saveOidcPolicy() {
@@ -183,9 +175,7 @@ export function useAdminAppOidc(selectedApp: Ref<AdminApp | null>) {
     redirectUriDraft,
     postLogoutUriDraft,
     isPublicClient,
-    interactiveEnabled,
     loadOidc,
-    reloadOidc,
     resetPolicyForm,
     saveOidcPolicy,
     addRedirectUri,

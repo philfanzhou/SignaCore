@@ -504,15 +504,6 @@ class AdminApiClient {
   }
 
   /**
-   * 读取共享设置定义目录。定义响应不携带默认值与约束细节，只有 hasDefault。
-   */
-  async getSettingDefinitions() {
-    const response = await this.client.get<AdminSettingDefinitions>(
-      '/management/v1/settings/definitions')
-    return response.data
-  }
-
-  /**
    * 读取共享聚合的当前值快照。响应体 version 是服务端 long；超出 JS 安全整数范围时以
    * null 返回，调用方必须禁止提交而不是猜测。运行版本从产品响应头解析，缺失或非法时为
    * null，表示"运行版本未知"。
@@ -647,19 +638,6 @@ export interface BootstrapInspection {
   masterKey: string
   installationId: string | null
   message: string
-}
-
-export interface AdminSettingDefinition {
-  key: string
-  valueType: AdminSettingValueType
-  isRequired: boolean
-  isSensitive: boolean
-  hasDefault: boolean
-  requiresRestart: boolean
-}
-
-export interface AdminSettingDefinitions {
-  definitions: AdminSettingDefinition[]
 }
 
 export interface AdminSettingValue {
