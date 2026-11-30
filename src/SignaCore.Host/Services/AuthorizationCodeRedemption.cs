@@ -217,9 +217,9 @@ public sealed class AuthorizationCodeRedemption(
 
         // IN-22–IN-25: exactly one value per admitted field, no scope field at all, and the fixed
         // shapes. Unknown fields are ignored.
-        if (!TryReadSingleFormValue(form, "code", out var code)
-            || !TryReadSingleFormValue(form, "redirect_uri", out var redirectUri)
-            || !TryReadSingleFormValue(form, "code_verifier", out var codeVerifier))
+        if (!TokenRequestForm.TryReadSingleValue(form, "code", out var code)
+            || !TokenRequestForm.TryReadSingleValue(form, "redirect_uri", out var redirectUri)
+            || !TokenRequestForm.TryReadSingleValue(form, "code_verifier", out var codeVerifier))
         {
             return AuthorizationCodeRedemptionOutcome.Failure(
                 StatusCodes.Status400BadRequest,
@@ -795,21 +795,6 @@ public sealed class AuthorizationCodeRedemption(
 
         authMetrics.RecordLoginDuration(stopwatch.Elapsed.TotalMilliseconds, GrantType);
         return outcome;
-    }
-
-    private static bool TryReadSingleFormValue(
-        IFormCollection form,
-        string name,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? value)
-    {
-        if (!form.TryGetValue(name, out var values) || values.Count != 1)
-        {
-            value = null;
-            return false;
-        }
-
-        value = values[0] ?? string.Empty;
-        return true;
     }
 
     /// <summary>The <c>IN-22</c> shape: exactly 43 <c>[A-Za-z0-9_-]</c> characters.</summary>
