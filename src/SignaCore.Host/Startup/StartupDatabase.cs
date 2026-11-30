@@ -47,15 +47,6 @@ internal static class StartupDatabase
 {
     private const long PostgreSqlInitializationLockId = 5860957687944148308;
 
-    public static async Task EnsureDatabaseExistsAsync(
-        DatabaseOptions options,
-        CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        await using var composition = StartupDatabaseComposition.Create(options);
-        await composition.PrepareAsync(cancellationToken);
-    }
-
     public static async Task<IAsyncDisposable> AcquireInitializationLockAsync(
         DatabaseOptions options,
         CancellationToken cancellationToken = default)
@@ -86,29 +77,6 @@ internal static class StartupDatabase
             default:
                 throw new InvalidOperationException("Unsupported database provider.");
         }
-    }
-
-    /// <summary>
-    /// Observes the PostgreSQL target through the shared preparation provider and creates it only
-    /// when it is proven missing, mirroring the bootstrap candidate path's deployment rules.
-    /// </summary>
-    /// <param name="options">
-    /// The loaded database options. Only the provider, server version, and connection string are
-    /// read; nothing is logged here.
-    /// </param>
-    /// <param name="targetPreparationProvider">
-    /// Composition seam with an injectable preparation provider for startup-level tests; the
-    /// production entry always uses the shared PostgreSQL provider.
-    /// </param>
-    internal static async Task EnsurePostgreSqlDatabaseExistsAsync(
-        DatabaseOptions options,
-        IDatabaseTargetPreparationProvider? targetPreparationProvider,
-        CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        await using var composition = StartupDatabaseComposition.Create(
-            options, targetPreparationProvider: targetPreparationProvider);
-        await composition.PrepareAsync(cancellationToken);
     }
 
     internal static StartupDatabaseException PreparationFailure(DatabaseProvider provider, string? code)
@@ -151,40 +119,6 @@ internal static class StartupDatabase
             "The PostgreSQL database target could not be prepared. Startup fails closed; the " +
             "existing target, if any, was not modified."
     };
-
-    /// <summary>
-    /// Prepares the SQLite file target through the shared preparation provider, behind SignaCore's
-    /// own idempotent parent-directory pre-step, per the product's narrowed compatibility contract.
-    /// </summary>
-    /// <param name="options">
-    /// The loaded database options. Only the provider and connection string are read; nothing is
-    /// logged here.
-    /// </param>
-    /// <param name="targetPreparationProvider">
-    /// Composition seam with an injectable preparation provider for startup-level tests; the
-    /// production entry always uses the shared SQLite provider.
-    /// </param>
-    /// <param name="createParentDirectory">
-    /// Composition seam for the directory pre-step, so its failure classification can be exercised
-    /// deterministically; the production entry always uses <see cref="Directory.CreateDirectory"/>.
-    /// </param>
-    /// <param name="canonicalizePath">
-    /// Composition seam for the path canonicalization inside the pre-step, so its failure
-    /// classification can be exercised deterministically on every platform; the production entry
-    /// always uses <see cref="Path.GetFullPath(string)"/>.
-    /// </param>
-    internal static async Task EnsureSqliteDatabaseExistsAsync(
-        DatabaseOptions options,
-        IDatabaseTargetPreparationProvider? targetPreparationProvider,
-        Func<string, DirectoryInfo>? createParentDirectory,
-        CancellationToken cancellationToken,
-        Func<string, string>? canonicalizePath = null)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        await using var composition = StartupDatabaseComposition.Create(
-            options, targetPreparationProvider: targetPreparationProvider);
-        await composition.PrepareAsync(cancellationToken, createParentDirectory, canonicalizePath);
-    }
 
     /// <summary>
     /// SignaCore's idempotent pre-step: create the target's parent directory (never the database

@@ -25,6 +25,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\InstallationTestSupport.cs" Link="InstallationTestSupport.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\SignaCore.Database\SignaCore.Database.csproj" />
     <ProjectReference Include="..\..\src\SignaCore.Domain\SignaCore.Domain.csproj" />
     <ProjectReference Include="..\..\src\SignaCore.Host\SignaCore.Host.csproj">

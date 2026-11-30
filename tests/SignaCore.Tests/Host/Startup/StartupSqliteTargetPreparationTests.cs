@@ -71,7 +71,7 @@ public sealed class StartupSqliteTargetPreparationTests
         var path = NewTargetPath();
         try
         {
-            await StartupDatabase.EnsureDatabaseExistsAsync(
+            await InstallationTestSupport.PrepareDatabaseAsync(
                 FileOptions(path), TestContext.Current.CancellationToken);
 
             // The pre-step created the whole missing parent chain, and the shared provider created
@@ -125,9 +125,9 @@ public sealed class StartupSqliteTargetPreparationTests
             // phases, and preparation itself converges through the shared provider's publish race
             // handling just like the outer lock does for two processes.
             await Task.WhenAll(
-                StartupDatabase.EnsureDatabaseExistsAsync(
+                InstallationTestSupport.PrepareDatabaseAsync(
                     FileOptions(path), TestContext.Current.CancellationToken),
-                StartupDatabase.EnsureDatabaseExistsAsync(
+                InstallationTestSupport.PrepareDatabaseAsync(
                     FileOptions(path), TestContext.Current.CancellationToken));
 
             Assert.True(File.Exists(path));
@@ -151,7 +151,7 @@ public sealed class StartupSqliteTargetPreparationTests
         try
         {
             var before = File.GetLastWriteTimeUtc(path);
-            await StartupDatabase.EnsureDatabaseExistsAsync(
+            await InstallationTestSupport.PrepareDatabaseAsync(
                 FileOptions(path), TestContext.Current.CancellationToken);
             Assert.Equal(before, File.GetLastWriteTimeUtc(path));
         }
@@ -175,7 +175,7 @@ public sealed class StartupSqliteTargetPreparationTests
         {
             // A dirty target is not a startup precondition failure: EF's native open stays the
             // final judge, exactly as it was before the shared-provider switch.
-            await StartupDatabase.EnsureDatabaseExistsAsync(
+            await InstallationTestSupport.PrepareDatabaseAsync(
                 FileOptions(path), TestContext.Current.CancellationToken);
 
             Assert.True(File.Exists(path));
@@ -203,7 +203,7 @@ public sealed class StartupSqliteTargetPreparationTests
     public async Task NonAbsoluteOrAliasedTarget_FailsClosedPointingAtAbsolutePaths(string connectionString)
     {
         var exception = await Assert.ThrowsAsync<StartupDatabaseException>(() =>
-            StartupDatabase.EnsureDatabaseExistsAsync(
+            InstallationTestSupport.PrepareDatabaseAsync(
                 Options(connectionString), TestContext.Current.CancellationToken));
 
         Assert.Equal(
@@ -241,7 +241,7 @@ public sealed class StartupSqliteTargetPreparationTests
             }
 
             var exception = await Assert.ThrowsAsync<StartupDatabaseException>(() =>
-                StartupDatabase.EnsureDatabaseExistsAsync(
+                InstallationTestSupport.PrepareDatabaseAsync(
                     FileOptions(linkPath), TestContext.Current.CancellationToken));
 
             Assert.Equal(
@@ -286,11 +286,11 @@ public sealed class StartupSqliteTargetPreparationTests
         try
         {
             var exception = await Assert.ThrowsAsync<StartupDatabaseException>(() =>
-                StartupDatabase.EnsureSqliteDatabaseExistsAsync(
+                InstallationTestSupport.PrepareDatabaseAsync(
                     FileOptions(path),
+                    TestContext.Current.CancellationToken,
                     provider,
-                    directory => throw new UnauthorizedAccessException("simulated denial"),
-                    TestContext.Current.CancellationToken));
+                    createParentDirectory: directory => throw new UnauthorizedAccessException("simulated denial")));
 
             Assert.Equal(
                 WellKnownDatabaseTargetPreparationErrorCodes.PermissionDenied,
@@ -333,12 +333,11 @@ public sealed class StartupSqliteTargetPreparationTests
             // drive-absolute path with an extra colon) must fail through the same closed
             // classification as every other invalid target, never as the raw BCL exception.
             var exception = await Assert.ThrowsAsync<StartupDatabaseException>(() =>
-                StartupDatabase.EnsureSqliteDatabaseExistsAsync(
+                InstallationTestSupport.PrepareDatabaseAsync(
                     FileOptions(path),
-                    provider,
-                    null,
                     TestContext.Current.CancellationToken,
-                    _ => throw canonicalizationError));
+                    provider,
+                    canonicalizePath: _ => throw canonicalizationError));
 
             Assert.Equal(
                 WellKnownDatabaseTargetPreparationErrorCodes.InvalidTarget,
@@ -378,8 +377,8 @@ public sealed class StartupSqliteTargetPreparationTests
 
         try
         {
-            await StartupDatabase.EnsureSqliteDatabaseExistsAsync(
-                FileOptions(path), provider, null, TestContext.Current.CancellationToken);
+            await InstallationTestSupport.PrepareDatabaseAsync(
+                FileOptions(path), TestContext.Current.CancellationToken, provider);
 
             var request = Assert.Single(provider.PrepareRequests);
             Assert.Null(request.AdministrativeConnectionString);
@@ -409,8 +408,8 @@ public sealed class StartupSqliteTargetPreparationTests
 
         try
         {
-            await StartupDatabase.EnsureSqliteDatabaseExistsAsync(
-                FileOptions(path), provider, null, TestContext.Current.CancellationToken);
+            await InstallationTestSupport.PrepareDatabaseAsync(
+                FileOptions(path), TestContext.Current.CancellationToken, provider);
             Assert.Equal(2, provider.ObserveCount);
         }
         finally
@@ -431,8 +430,8 @@ public sealed class StartupSqliteTargetPreparationTests
 
         try
         {
-            await StartupDatabase.EnsureSqliteDatabaseExistsAsync(
-                FileOptions(path), provider, null, TestContext.Current.CancellationToken);
+            await InstallationTestSupport.PrepareDatabaseAsync(
+                FileOptions(path), TestContext.Current.CancellationToken, provider);
             Assert.Empty(provider.PrepareRequests);
         }
         finally
@@ -455,8 +454,8 @@ public sealed class StartupSqliteTargetPreparationTests
         try
         {
             var exception = await Assert.ThrowsAsync<StartupDatabaseException>(() =>
-                StartupDatabase.EnsureSqliteDatabaseExistsAsync(
-                    FileOptions(path), provider, null, TestContext.Current.CancellationToken));
+                InstallationTestSupport.PrepareDatabaseAsync(
+                    FileOptions(path), TestContext.Current.CancellationToken, provider));
 
             Assert.Equal(errorCode, exception.ErrorCode);
             Assert.Null(exception.InnerException);
@@ -481,8 +480,8 @@ public sealed class StartupSqliteTargetPreparationTests
         try
         {
             var exception = await Assert.ThrowsAsync<StartupDatabaseException>(() =>
-                StartupDatabase.EnsureSqliteDatabaseExistsAsync(
-                    FileOptions(path), provider, null, TestContext.Current.CancellationToken));
+                InstallationTestSupport.PrepareDatabaseAsync(
+                    FileOptions(path), TestContext.Current.CancellationToken, provider));
 
             Assert.Equal(
                 WellKnownDatabaseTargetPreparationErrorCodes.PermissionDenied,
@@ -512,8 +511,8 @@ public sealed class StartupSqliteTargetPreparationTests
         try
         {
             var exception = await Assert.ThrowsAsync<StartupDatabaseException>(() =>
-                StartupDatabase.EnsureSqliteDatabaseExistsAsync(
-                    FileOptions(path), provider, null, TestContext.Current.CancellationToken));
+                InstallationTestSupport.PrepareDatabaseAsync(
+                    FileOptions(path), TestContext.Current.CancellationToken, provider));
 
             Assert.Equal(
                 WellKnownDatabaseTargetPreparationErrorCodes.ConnectionFailed,
@@ -541,8 +540,8 @@ public sealed class StartupSqliteTargetPreparationTests
         try
         {
             var exception = await Assert.ThrowsAsync<StartupDatabaseException>(() =>
-                StartupDatabase.EnsureSqliteDatabaseExistsAsync(
-                    FileOptions(path), provider, null, TestContext.Current.CancellationToken));
+                InstallationTestSupport.PrepareDatabaseAsync(
+                    FileOptions(path), TestContext.Current.CancellationToken, provider));
             Assert.Equal(WellKnownDatabaseTargetPreparationErrorCodes.TargetConflict, exception.ErrorCode);
             Assert.Equal(2, provider.ObserveCount);
             Assert.Single(provider.PrepareRequests);
@@ -567,8 +566,8 @@ public sealed class StartupSqliteTargetPreparationTests
         try
         {
             await Assert.ThrowsAsync<OperationCanceledException>(() =>
-                StartupDatabase.EnsureSqliteDatabaseExistsAsync(
-                    FileOptions(path), provider, null, TestContext.Current.CancellationToken));
+                InstallationTestSupport.PrepareDatabaseAsync(
+                    FileOptions(path), TestContext.Current.CancellationToken, provider));
         }
         finally
         {
@@ -589,8 +588,8 @@ public sealed class StartupSqliteTargetPreparationTests
         try
         {
             await Assert.ThrowsAsync<OperationCanceledException>(() =>
-                StartupDatabase.EnsureSqliteDatabaseExistsAsync(
-                    FileOptions(path), provider, null, TestContext.Current.CancellationToken));
+                InstallationTestSupport.PrepareDatabaseAsync(
+                    FileOptions(path), TestContext.Current.CancellationToken, provider));
         }
         finally
         {
@@ -610,8 +609,8 @@ public sealed class StartupSqliteTargetPreparationTests
         try
         {
             await Assert.ThrowsAsync<OperationCanceledException>(() =>
-                StartupDatabase.EnsureSqliteDatabaseExistsAsync(
-                    FileOptions(path), provider, null, cancellation.Token));
+                InstallationTestSupport.PrepareDatabaseAsync(
+                    FileOptions(path), cancellation.Token, provider));
             Assert.Equal(0, provider.ObserveCount);
             Assert.False(File.Exists(path));
         }
