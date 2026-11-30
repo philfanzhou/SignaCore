@@ -34,8 +34,8 @@ public sealed class StartupPostgreSqlTargetPreparationTests
         var provider = new ScriptedPreparationProvider(
             [DatabaseTargetObservation.TargetConnectable()]);
 
-        await StartupDatabase.EnsurePostgreSqlDatabaseExistsAsync(
-            Options(), provider, TestContext.Current.CancellationToken);
+        await InstallationTestSupport.PrepareDatabaseAsync(
+            Options(), TestContext.Current.CancellationToken, provider);
 
         Assert.Equal(1, provider.ObserveCount);
         Assert.Empty(provider.PrepareRequests);
@@ -53,8 +53,8 @@ public sealed class StartupPostgreSqlTargetPreparationTests
             ],
             [DatabaseTargetPreparationResult.Success(DatabaseTargetPreparationOutcome.Created)]);
 
-        await StartupDatabase.EnsurePostgreSqlDatabaseExistsAsync(
-            Options(), provider, TestContext.Current.CancellationToken);
+        await InstallationTestSupport.PrepareDatabaseAsync(
+            Options(), TestContext.Current.CancellationToken, provider);
 
         var request = Assert.Single(provider.PrepareRequests);
         var administrative = new NpgsqlConnectionStringBuilder(request.AdministrativeConnectionString);
@@ -82,8 +82,8 @@ public sealed class StartupPostgreSqlTargetPreparationTests
 
         // Another instance created the target after the missing observation: the shared provider
         // resolves the race and this instance still converges on the confirming observation.
-        await StartupDatabase.EnsurePostgreSqlDatabaseExistsAsync(
-            Options(), provider, TestContext.Current.CancellationToken);
+        await InstallationTestSupport.PrepareDatabaseAsync(
+            Options(), TestContext.Current.CancellationToken, provider);
 
         Assert.Equal(2, provider.ObserveCount);
     }
@@ -101,8 +101,8 @@ public sealed class StartupPostgreSqlTargetPreparationTests
             [DatabaseTargetObservation.TargetUnreachable(errorCode, targetExists: null)]);
 
         var exception = await Assert.ThrowsAsync<StartupDatabaseException>(() =>
-            StartupDatabase.EnsurePostgreSqlDatabaseExistsAsync(
-                Options(), provider, TestContext.Current.CancellationToken));
+            InstallationTestSupport.PrepareDatabaseAsync(
+                Options(), TestContext.Current.CancellationToken, provider));
 
         Assert.Equal(errorCode, exception.ErrorCode);
         Assert.DoesNotContain(PasswordSentinel, exception.Message, StringComparison.Ordinal);
@@ -118,8 +118,8 @@ public sealed class StartupPostgreSqlTargetPreparationTests
                 WellKnownDatabaseTargetPreparationErrorCodes.ConnectionFailed)]);
 
         var exception = await Assert.ThrowsAsync<StartupDatabaseException>(() =>
-            StartupDatabase.EnsurePostgreSqlDatabaseExistsAsync(
-                Options(), provider, TestContext.Current.CancellationToken));
+            InstallationTestSupport.PrepareDatabaseAsync(
+                Options(), TestContext.Current.CancellationToken, provider));
 
         Assert.Equal(
             WellKnownDatabaseTargetPreparationErrorCodes.ConnectionFailed,
@@ -138,8 +138,8 @@ public sealed class StartupPostgreSqlTargetPreparationTests
                 WellKnownDatabaseTargetPreparationErrorCodes.PermissionDenied)]);
 
         var exception = await Assert.ThrowsAsync<StartupDatabaseException>(() =>
-            StartupDatabase.EnsurePostgreSqlDatabaseExistsAsync(
-                Options(), provider, TestContext.Current.CancellationToken));
+            InstallationTestSupport.PrepareDatabaseAsync(
+                Options(), TestContext.Current.CancellationToken, provider));
 
         Assert.Equal(
             WellKnownDatabaseTargetPreparationErrorCodes.PermissionDenied,
@@ -161,8 +161,8 @@ public sealed class StartupPostgreSqlTargetPreparationTests
             [DatabaseTargetPreparationResult.Success(DatabaseTargetPreparationOutcome.Created)]);
 
         var exception = await Assert.ThrowsAsync<StartupDatabaseException>(() =>
-            StartupDatabase.EnsurePostgreSqlDatabaseExistsAsync(
-                Options(), provider, TestContext.Current.CancellationToken));
+            InstallationTestSupport.PrepareDatabaseAsync(
+                Options(), TestContext.Current.CancellationToken, provider));
 
         Assert.Equal(
             WellKnownDatabaseTargetPreparationErrorCodes.ConnectionFailed,
@@ -185,8 +185,8 @@ public sealed class StartupPostgreSqlTargetPreparationTests
             [DatabaseTargetObservation.TargetUnreachable(errorCode, targetExists: null)]);
 
         var exception = await Assert.ThrowsAsync<StartupDatabaseException>(() =>
-            StartupDatabase.EnsurePostgreSqlDatabaseExistsAsync(
-                Options(), provider, TestContext.Current.CancellationToken));
+            InstallationTestSupport.PrepareDatabaseAsync(
+                Options(), TestContext.Current.CancellationToken, provider));
 
         Assert.Equal(errorCode, exception.ErrorCode);
         Assert.Contains("could not be prepared", exception.Message, StringComparison.Ordinal);
@@ -203,8 +203,8 @@ public sealed class StartupPostgreSqlTargetPreparationTests
             observeError: new OperationCanceledException("cancelled by the test"));
 
         await Assert.ThrowsAsync<OperationCanceledException>(() =>
-            StartupDatabase.EnsurePostgreSqlDatabaseExistsAsync(
-                Options(), provider, TestContext.Current.CancellationToken));
+            InstallationTestSupport.PrepareDatabaseAsync(
+                Options(), TestContext.Current.CancellationToken, provider));
     }
 
     [Fact]
@@ -216,8 +216,8 @@ public sealed class StartupPostgreSqlTargetPreparationTests
             prepareError: new OperationCanceledException("cancelled by the test"));
 
         await Assert.ThrowsAsync<OperationCanceledException>(() =>
-            StartupDatabase.EnsurePostgreSqlDatabaseExistsAsync(
-                Options(), provider, TestContext.Current.CancellationToken));
+            InstallationTestSupport.PrepareDatabaseAsync(
+                Options(), TestContext.Current.CancellationToken, provider));
     }
 
     [Fact]
@@ -230,8 +230,8 @@ public sealed class StartupPostgreSqlTargetPreparationTests
             [DatabaseTargetObservation.TargetMissing()]);
 
         await Assert.ThrowsAsync<OperationCanceledException>(() =>
-            StartupDatabase.EnsurePostgreSqlDatabaseExistsAsync(
-                Options(), provider, cancellation.Token));
+            InstallationTestSupport.PrepareDatabaseAsync(
+                Options(), cancellation.Token, provider));
         Assert.Equal(0, provider.ObserveCount);
     }
 
@@ -241,9 +241,8 @@ public sealed class StartupPostgreSqlTargetPreparationTests
     public async Task MalformedConnectionString_FailsClosedAsInvalidTarget()
     {
         var exception = await Assert.ThrowsAsync<StartupDatabaseException>(() =>
-            StartupDatabase.EnsurePostgreSqlDatabaseExistsAsync(
+            InstallationTestSupport.PrepareDatabaseAsync(
                 Options("not a connection string at all"),
-                targetPreparationProvider: null,
                 TestContext.Current.CancellationToken));
 
         Assert.Equal(
@@ -257,9 +256,8 @@ public sealed class StartupPostgreSqlTargetPreparationTests
         // Port 1 on the loopback interface is closed everywhere these tests run, so the real
         // provider observes a refused connection immediately and classifies it.
         var exception = await Assert.ThrowsAsync<StartupDatabaseException>(() =>
-            StartupDatabase.EnsurePostgreSqlDatabaseExistsAsync(
+            InstallationTestSupport.PrepareDatabaseAsync(
                 Options($"Host=127.0.0.1;Port=1;Database=signacore_tests;Username=signacore;Password={PasswordSentinel};Timeout=3"),
-                targetPreparationProvider: null,
                 TestContext.Current.CancellationToken));
 
         Assert.Equal(

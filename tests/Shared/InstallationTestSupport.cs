@@ -28,6 +28,19 @@ namespace SignaCore.Host.Startup;
 /// </summary>
 internal static class InstallationTestSupport
 {
+    public static async Task PrepareDatabaseAsync(
+        DatabaseOptions options,
+        CancellationToken cancellationToken,
+        IDatabaseTargetPreparationProvider? targetPreparationProvider = null,
+        Func<string, DirectoryInfo>? createParentDirectory = null,
+        Func<string, string>? canonicalizePath = null)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var composition = StartupDatabaseComposition.Create(
+            options, targetPreparationProvider: targetPreparationProvider);
+        await composition.PrepareAsync(cancellationToken, createParentDirectory, canonicalizePath);
+    }
+
     /// <summary>
     /// The exact legacy-keyed values <see cref="PrepareCompletedInstallationAsync"/> seeds without
     /// overrides, exposed so tests can compare an activated projection against the seeded corpus.
@@ -72,7 +85,7 @@ internal static class InstallationTestSupport
         optionsBuilder.UseIdentityDatabase(database, enableRetryOnFailure: false);
         await using var db = new IdentityDbContext(optionsBuilder.Options);
 
-        await StartupDatabase.EnsureDatabaseExistsAsync(database, cancellationToken);
+        await PrepareDatabaseAsync(database, cancellationToken);
         await db.Database.MigrateAsync(cancellationToken);
 
         var values = BuildCompletedInstallationValues(adminUsername, settingOverrides);
