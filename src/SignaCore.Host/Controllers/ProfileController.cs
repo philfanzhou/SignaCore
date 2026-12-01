@@ -26,13 +26,7 @@ public class ProfileController : ControllerBase
         [FromServices] IAccountRepository accountRepository,
         CancellationToken cancellationToken)
     {
-        var accountId = GetAccountId();
-        if (accountId == null)
-        {
-            return Unauthorized();
-        }
-
-        var account = await accountRepository.GetByIdAsync(accountId.Value, cancellationToken);
+        var account = await FindCurrentAccountAsync(accountRepository, cancellationToken);
         if (account == null)
         {
             return Unauthorized();
@@ -52,13 +46,7 @@ public class ProfileController : ControllerBase
         [FromServices] IUnitOfWork unitOfWork,
         CancellationToken cancellationToken)
     {
-        var accountId = GetAccountId();
-        if (accountId == null)
-        {
-            return Unauthorized();
-        }
-
-        var account = await accountRepository.GetByIdAsync(accountId.Value, cancellationToken);
+        var account = await FindCurrentAccountAsync(accountRepository, cancellationToken);
         if (account == null)
         {
             return Unauthorized();
@@ -335,6 +323,14 @@ public class ProfileController : ControllerBase
                 cancellationToken: cancellationToken).AsTask());
 
         return Ok(new OperationResponse(removed, removed ? "WeChat unbound." : "No WeChat binding to remove."));
+    }
+
+    private async Task<AccountEntity?> FindCurrentAccountAsync(
+        IAccountRepository accountRepository, CancellationToken cancellationToken)
+    {
+        return GetAccountId() is { } accountId
+            ? await accountRepository.GetByIdAsync(accountId, cancellationToken)
+            : null;
     }
 
     private Guid? GetAccountId()
