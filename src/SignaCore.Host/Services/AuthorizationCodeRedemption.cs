@@ -297,7 +297,7 @@ public sealed class AuthorizationCodeRedemption(
 
         if ((app.ClientType == OidcClientType.Public && ContainsOfflineAccess(lookup.Entity.Scope)
                 && !OidcPublicRefreshPolicy.Allows(app))
-            || FailsApplicationSessionPolicy(app, session, now)
+            || ApplicationSessionLifetime.HasReachedMaxAge(app, session, now)
             || !IsScopeStillAllowed(lookup.Entity.Scope, app.AllowedScopes))
         {
             return InvalidGrant();
@@ -491,7 +491,7 @@ public sealed class AuthorizationCodeRedemption(
                 || currentApplication.ClientType != expectedClientType
                 || currentApplication.AudienceMode != AudienceMode.PerApplication
                 || (currentApplication.ClientType == OidcClientType.Public && currentApplication.AppSecretHash.Length != 0)
-                || FailsApplicationSessionPolicy(currentApplication, lockedSession, now))
+                || ApplicationSessionLifetime.HasReachedMaxAge(currentApplication, lockedSession, now))
             {
                 await transaction.RollbackAsync(operationToken);
                 return InvalidGrant();
@@ -753,13 +753,6 @@ public sealed class AuthorizationCodeRedemption(
     /// application inside the transaction and against the authentication-time application in the
     /// prechecks. The session row is never modified for another application's policy.
     /// </summary>
-    private static bool FailsApplicationSessionPolicy(
-        AppRegistrationEntity application,
-        IdentitySessionEntity session,
-        DateTimeOffset now) =>
-        application.IdentitySessionMaxAgeSeconds is int maxAgeSeconds
-        && now >= session.AuthTime.AddSeconds(maxAgeSeconds);
-
     private static bool IsScopeStillAllowed(string scopeSnapshot, string currentAllowedScopes)
     {
         var allowed = OidcScopeValidator.ParseCanonical(currentAllowedScopes);

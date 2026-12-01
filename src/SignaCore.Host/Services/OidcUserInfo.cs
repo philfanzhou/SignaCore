@@ -257,7 +257,7 @@ public sealed class OidcUserInfo(
         if (session is null
             || session.AccountId != subject
             || IdentitySessionStore.Classify(session, now) != IdentitySessionState.Active
-            || FailsApplicationSessionPolicy(application, session, now))
+            || ApplicationSessionLifetime.HasReachedMaxAge(application, session, now))
         {
             return Fail(OidcUserInfoRejection.InvalidToken, "session_state");
         }
@@ -316,13 +316,6 @@ public sealed class OidcUserInfo(
     /// <c>EV-05</c>: the per-application session max-age — the same predicate the redemption and
     /// rotation transactions apply, kept as a semantic copy rather than a cross-layer reference.
     /// </summary>
-    private static bool FailsApplicationSessionPolicy(
-        AppRegistrationEntity application,
-        IdentitySessionEntity session,
-        DateTimeOffset now) =>
-        application.IdentitySessionMaxAgeSeconds is int maxAgeSeconds
-            && now >= session.AuthTime.AddSeconds(maxAgeSeconds);
-
     private OidcUserInfoOutcome Fail(OidcUserInfoRejection rejection, string reason)
     {
         // The reason is log vocabulary only; the wire answer never distinguishes the predicate.
