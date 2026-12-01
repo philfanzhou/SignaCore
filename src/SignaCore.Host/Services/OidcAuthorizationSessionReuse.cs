@@ -102,9 +102,7 @@ public sealed class OidcAuthorizationSessionReuse(
 
             var application = await dbContext.AppRegistrations.AsNoTracking()
                 .SingleAsync(app => app.Id == accepted.ApplicationId, operationToken);
-            if (application is null
-                || (application.IdentitySessionMaxAgeSeconds is int applicationMaxAgeSeconds
-                    && now >= session.AuthTime.AddSeconds(applicationMaxAgeSeconds)))
+            if (ApplicationSessionLifetime.HasReachedMaxAge(application, session, now))
             {
                 await transaction.RollbackAsync(operationToken);
                 return null;

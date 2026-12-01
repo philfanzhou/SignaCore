@@ -476,7 +476,7 @@ public sealed class InteractiveRefreshRotation(
                     operationToken);
             }
 
-            if (FailsApplicationSessionPolicy(currentApplication, lockedSession, now))
+            if (ApplicationSessionLifetime.HasReachedMaxAge(currentApplication, lockedSession, now))
             {
                 return await CommitFamilyRevocationAsync(
                     lockedRoot.Id,
@@ -725,18 +725,6 @@ public sealed class InteractiveRefreshRotation(
             && parent.IdentitySessionId == lockedMember.IdentitySessionId
             && HasConsistentFamilyBindings(lockedRoot, parent);
     }
-
-    /// <summary>
-    /// <c>EV-05</c>: the per-application session max-age, evaluated against the re-read
-    /// application inside the transaction — the same predicate as the code redemption's, kept as
-    /// a semantic copy rather than a cross-layer reference.
-    /// </summary>
-    private static bool FailsApplicationSessionPolicy(
-        AppRegistrationEntity application,
-        IdentitySessionEntity session,
-        DateTimeOffset now) =>
-        application.IdentitySessionMaxAgeSeconds is int maxAgeSeconds
-            && now >= session.AuthTime.AddSeconds(maxAgeSeconds);
 
     private static bool IsScopeStillAllowed(string scopeSnapshot, string currentAllowedScopes)
     {
