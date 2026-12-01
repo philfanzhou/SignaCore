@@ -726,11 +726,6 @@ public sealed class InteractiveRefreshRotation(
             && HasConsistentFamilyBindings(lockedRoot, parent);
     }
 
-    /// <summary>
-    /// <c>EV-05</c>: the per-application session max-age, evaluated against the re-read
-    /// application inside the transaction — the same predicate as the code redemption's, kept as
-    /// a semantic copy rather than a cross-layer reference.
-    /// </summary>
     private static bool IsScopeStillAllowed(string scopeSnapshot, string currentAllowedScopes)
     {
         var allowed = OidcScopeValidator.ParseCanonical(currentAllowedScopes);

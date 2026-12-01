@@ -748,11 +748,6 @@ public sealed class AuthorizationCodeRedemption(
         return await applications.ReadPolicyForFamilyWriteAsync(applicationRowId, cancellationToken);
     }
 
-    /// <summary>
-    /// <c>EV-05</c>: the per-application session max-age, evaluated against the re-read
-    /// application inside the transaction and against the authentication-time application in the
-    /// prechecks. The session row is never modified for another application's policy.
-    /// </summary>
     private static bool IsScopeStillAllowed(string scopeSnapshot, string currentAllowedScopes)
     {
         var allowed = OidcScopeValidator.ParseCanonical(currentAllowedScopes);

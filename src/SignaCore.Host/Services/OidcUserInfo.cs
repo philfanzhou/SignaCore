@@ -312,10 +312,6 @@ public sealed class OidcUserInfo(
         return true;
     }
 
-    /// <summary>
-    /// <c>EV-05</c>: the per-application session max-age — the same predicate the redemption and
-    /// rotation transactions apply, kept as a semantic copy rather than a cross-layer reference.
-    /// </summary>
     private OidcUserInfoOutcome Fail(OidcUserInfoRejection rejection, string reason)
     {
         // The reason is log vocabulary only; the wire answer never distinguishes the predicate.
