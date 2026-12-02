@@ -34,7 +34,7 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
         var seed = await StateSeedAsync(a, b);
         foreach (var host in new[] { a, b })
         {
-            using var accepted = await StateUserInfoAsync(host, seed.Access);
+            using var accepted = await GetUserInfoAsync(host, seed.Access);
             Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
             var location = await AuthorizeWithIdentityCookieAsync(host, BuildSuccessAuthorizeUrl(), seed.Cookie);
             Assert.True(location.Contains("code=", StringComparison.Ordinal), "Live session was not reusable.");
@@ -108,9 +108,9 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
                     Assert.True(actual == expected, "Missing and unavailable grant errors differ.");
                 }
             }
-            using var userinfo = await StateUserInfoAsync(host, seed.Access);
+            using var userinfo = await GetUserInfoAsync(host, seed.Access);
             AssertStateUserInfoRejected(userinfo);
-            using var absentInfo = await StateUserInfoAsync(host, "not-a-token");
+            using var absentInfo = await GetUserInfoAsync(host, "not-a-token");
             Assert.Equal(absentInfo.Headers.WwwAuthenticate.ToString(), userinfo.Headers.WwwAuthenticate.ToString());
         }
         using var verification = a.Services.CreateScope();
@@ -145,7 +145,7 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
         Assert.Equal(HttpStatusCode.BadRequest, rawHint.StatusCode);
         using var noCookie = await StateCompleteLogoutAsync(b, uri, null);
         Assert.Equal(HttpStatusCode.Found, noCookie.StatusCode);
-        using var live = await StateUserInfoAsync(a, seed.Access);
+        using var live = await GetUserInfoAsync(a, seed.Access);
         Assert.Equal(HttpStatusCode.OK, live.StatusCode);
         using var replay = await StateCompleteLogoutAsync(a, uri, seed.Cookie);
         Assert.Equal(HttpStatusCode.BadRequest, replay.StatusCode);
@@ -153,7 +153,7 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
         var mismatchedUri = await StatePrepareLogoutAsync(a, seed.Id);
         using var mismatched = await StateCompleteLogoutAsync(b, mismatchedUri, otherCookie);
         Assert.Equal(noCookie.StatusCode, mismatched.StatusCode);
-        using (var stillLive = await StateUserInfoAsync(a, seed.Access)) Assert.Equal(HttpStatusCode.OK, stillLive.StatusCode);
+        using (var stillLive = await GetUserInfoAsync(a, seed.Access)) Assert.Equal(HttpStatusCode.OK, stillLive.StatusCode);
         // The unrelated browser session also remains usable after presenting another session's handle.
         var otherLocation = await AuthorizeWithIdentityCookieAsync(a, BuildSuccessAuthorizeUrl(), otherCookie);
         Assert.True(otherLocation.Contains("code=", StringComparison.Ordinal));
@@ -164,7 +164,7 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
         Assert.True(completed.Headers.Location?.ToString().StartsWith(StatePostLogout + "?state=", StringComparison.Ordinal) == true);
         foreach (var host in new[] { a, b })
         {
-            using var rejected = await StateUserInfoAsync(host, seed.Access);
+            using var rejected = await GetUserInfoAsync(host, seed.Access);
             AssertStateUserInfoRejected(rejected);
         }
     }
@@ -187,14 +187,14 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
         var bootstrap = await InstallationTestSupport.PrepareUninstalledBootstrapAsync(Path.Combine(_workingDirectory, "disconnected-state"),
             new DatabaseOptions { Provider = "SQLite", ConnectionString = copyConnection }, RootSecretOf("shared"), TestContext.Current.CancellationToken);
         using var stale = CreateInstance(bootstrap);
-        using var before = await StateUserInfoAsync(stale, seed.Access);
+        using var before = await GetUserInfoAsync(stale, seed.Access);
         Assert.Equal(HttpStatusCode.OK, before.StatusCode);
         var uri = await StatePrepareLogoutAsync(a, seed.Id);
         using var completed = await StateCompleteLogoutAsync(b, uri, seed.Cookie);
         Assert.Equal(HttpStatusCode.Found, completed.StatusCode);
-        using var rejected = await StateUserInfoAsync(a, seed.Access);
+        using var rejected = await GetUserInfoAsync(a, seed.Access);
         AssertStateUserInfoRejected(rejected);
-        using var incorrectlyAccepted = await StateUserInfoAsync(stale, seed.Access);
+        using var incorrectlyAccepted = await GetUserInfoAsync(stale, seed.Access);
         Assert.Equal(HttpStatusCode.OK, incorrectlyAccepted.StatusCode);
         Assert.Throws<Xunit.Sdk.EqualException>(() => AssertStateUserInfoRejected(incorrectlyAccepted));
     }
@@ -242,13 +242,6 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
         Assert.Equal(error, body.GetProperty("error").GetString());
         foreach (var field in new[] { "access_token", "id_token", "refresh_token" }) Assert.False(body.TryGetProperty(field, out _));
         return body.GetRawText();
-    }
-
-    private static async Task<HttpResponseMessage> StateUserInfoAsync(WebApplicationFactory<Program> host, string token)
-    {
-        using var http = NonRedirectingClient(host);
-        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return await http.GetAsync("/oauth2/userinfo", TestContext.Current.CancellationToken);
     }
 
     private static void AssertStateUserInfoRejected(HttpResponseMessage response)

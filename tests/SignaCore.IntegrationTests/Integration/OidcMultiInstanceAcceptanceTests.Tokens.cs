@@ -81,7 +81,7 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
         Assert.False(AcceptsIdToken(tokens.Access, parameters, tokens.Access), "An access token impersonated an ID token.");
         foreach (var host in new[] { a, b })
         {
-            using var profile = await MatrixUserInfoAsync(host, tokens.Access);
+            using var profile = await GetUserInfoAsync(host, tokens.Access);
             Assert.Equal(HttpStatusCode.OK, profile.StatusCode);
             var body = await profile.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
             Assert.True(id.Subject == body.GetProperty("sub").GetString(), "ID token and UserInfo subjects differ.");
@@ -91,10 +91,10 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
             {
                 var mutation = MutateMatrixToken(tokens.Access, variant == "signature" ? alien : key, variant);
                 canaries.Add(mutation);
-                using var rejected = await MatrixUserInfoAsync(host, mutation);
+                using var rejected = await GetUserInfoAsync(host, mutation);
                 await AssertMatrixUserInfoRejectedAsync(rejected);
             }
-            using var impersonation = await MatrixUserInfoAsync(host, tokens.Id);
+            using var impersonation = await GetUserInfoAsync(host, tokens.Id);
             await AssertMatrixUserInfoRejectedAsync(impersonation);
         }
         // SC-11 intersects the originally granted scope with current application policy.
@@ -106,7 +106,7 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
         }
         foreach (var host in new[] { a, b })
         {
-            using var response = await MatrixUserInfoAsync(host, tokens.Access);
+            using var response = await GetUserInfoAsync(host, tokens.Access);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             var body = await response.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
             Assert.Equal(new[] { "sub" }, body.EnumerateObject().Select(x => x.Name));
@@ -212,13 +212,6 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
             case "type": header["typ"] = "other-token"; break;
         }
         return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(header, payload));
-    }
-
-    private static async Task<HttpResponseMessage> MatrixUserInfoAsync(WebApplicationFactory<Program> host, string token)
-    {
-        using var http = NonRedirectingClient(host);
-        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return await http.GetAsync("/oauth2/userinfo", TestContext.Current.CancellationToken);
     }
 
     private static async Task AssertMatrixUserInfoRejectedAsync(HttpResponseMessage response)
