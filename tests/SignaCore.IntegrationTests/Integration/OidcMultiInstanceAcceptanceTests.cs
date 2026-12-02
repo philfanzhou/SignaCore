@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -445,6 +446,13 @@ public sealed partial class OidcMultiInstanceAcceptanceTests : IAsyncLifetime
         _factories.Add(factory);
         factory.CreateClient(new() { BaseAddress = new Uri("https://localhost"), HandleCookies = false });
         return factory;
+    }
+
+    private static async Task<HttpResponseMessage> GetUserInfoAsync(WebApplicationFactory<Program> host, string token)
+    {
+        using var http = NonRedirectingClient(host);
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return await http.GetAsync("/oauth2/userinfo", TestContext.Current.CancellationToken);
     }
 
     private static HttpClient NonRedirectingClient(WebApplicationFactory<Program> factory) =>
