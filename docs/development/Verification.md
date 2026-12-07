@@ -113,7 +113,9 @@ from JWKS, exercise refresh rotation, and confirm migration history in the selec
 
 CI runs the full integration project, verifies refresh rotation/replay rejection and digest-only
 storage against the containerized PostgreSQL smoke deployment, blocks high/critical fixed container
-vulnerabilities, uploads an SPDX JSON SBOM, and runs CodeQL for C# and JavaScript/TypeScript. Unit
+vulnerabilities, uploads an SPDX JSON SBOM, and runs CodeQL for C# and JavaScript/TypeScript
+(excluding `cs/web/cookie-secure-not-set` through `.github/codeql/codeql-config.yml`, because the
+plain-HTTP profile omits Secure on purpose and integration tests check the HTTPS Secure policy). Unit
 test coverage is collected with Microsoft Testing Platform after excluding generated migrations and
 test assemblies; CI enforces a 45% line and branch baseline. The frontend coverage command enforces
 its own checked-in baseline in `vitest.config.ts`.

@@ -1,0 +1,9 @@
+name: CodeQL config
+
+# cs/web/cookie-secure-not-set cannot tell that the plain-HTTP deployment profile omits
+# Secure on purpose (browsers reject Secure cookies over HTTP), while HTTPS callbacks always
+# set it. The scheme-driven Secure policy is covered by integration tests instead:
+# OAuthLoginEndpointTests, OAuthLoginSuccessEndpointTests and ForwardedHeadersHostTests.
+query-filters:
+  - exclude:
+      id: cs/web/cookie-secure-not-set
