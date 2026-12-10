@@ -4,12 +4,69 @@ public class SmsOptions
 {
     public const string SectionName = "Sms";
 
-    public int OtpTtlSeconds { get; set; } = 300;
-    public int MaxAttempts { get; set; } = 5;
-    public int LockoutSeconds { get; set; } = 600;
-    public int MinSendIntervalSeconds { get; set; } = 60;
-    public int MaxSendsPerHour { get; set; } = 5;
-    public int MaxSendsPerDay { get; set; } = 10;
+    /// <summary>
+    /// The shortest HMAC key the one-time-code MAC accepts, in bytes. The settings validation and
+    /// the send path share this bound, so neither states the length on its own.
+    /// </summary>
+    internal const int MinimumHmacKeyBytes = 32;
+
+    /// <summary>The shortest accepted one-time-code lifetime, in seconds.</summary>
+    private const int MinimumOtpTtlSeconds = 60;
+
+    /// <summary>The longest accepted one-time-code lifetime, in seconds.</summary>
+    private const int MaximumOtpTtlSeconds = 900;
+
+    /// <summary>The smallest accepted number of verification attempts.</summary>
+    private const int MinimumAttempts = 1;
+
+    /// <summary>The largest accepted number of verification attempts.</summary>
+    private const int MaximumAttempts = 10;
+
+    /// <summary>The shortest accepted lockout, in seconds.</summary>
+    private const int MinimumLockoutSeconds = 60;
+
+    /// <summary>The longest accepted lockout, in seconds.</summary>
+    private const int MaximumLockoutSeconds = 86400;
+
+    /// <summary>The shortest accepted minimum send interval, in seconds.</summary>
+    private const int MinimumSendIntervalSeconds = 30;
+
+    /// <summary>The longest accepted minimum send interval, in seconds.</summary>
+    private const int MaximumSendIntervalSeconds = 3600;
+
+    /// <summary>The smallest accepted number of sends per hour.</summary>
+    private const int MinimumSendsPerHour = 1;
+
+    /// <summary>The largest accepted number of sends per hour.</summary>
+    private const int MaximumSendsPerHour = 100;
+
+    /// <summary>The longest accepted SMS profile key, in characters.</summary>
+    private const int MaximumProfileKeyLength = 64;
+
+    /// <summary>The default one-time-code lifetime, in seconds.</summary>
+    private const int DefaultOtpTtlSeconds = 300;
+
+    /// <summary>The default number of verification attempts.</summary>
+    private const int DefaultAttempts = 5;
+
+    /// <summary>The default lockout, in seconds.</summary>
+    private const int DefaultLockoutSeconds = 600;
+
+    /// <summary>The default minimum send interval, in seconds.</summary>
+    private const int DefaultSendIntervalSeconds = 60;
+
+    /// <summary>The default number of sends per hour.</summary>
+    private const int DefaultSendsPerHour = 5;
+
+    /// <summary>The default number of sends per day.</summary>
+    private const int DefaultSendsPerDay = 10;
+
+    public int OtpTtlSeconds { get; set; } = DefaultOtpTtlSeconds;
+    public int MaxAttempts { get; set; } = DefaultAttempts;
+    public int LockoutSeconds { get; set; } = DefaultLockoutSeconds;
+    public int MinSendIntervalSeconds { get; set; } = DefaultSendIntervalSeconds;
+    public int MaxSendsPerHour { get; set; } = DefaultSendsPerHour;
+    public int MaxSendsPerDay { get; set; } = DefaultSendsPerDay;
     public string? OtpHmacKey { get; set; }
     public Dictionary<string, SmsProviderProfile> Profiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -31,22 +88,25 @@ public class SmsOptions
 
     public void Validate(bool isDevelopment)
     {
-        if (OtpTtlSeconds is < 60 or > 900 || MaxAttempts is < 1 or > 10 ||
-            LockoutSeconds is < 60 or > 86400 || MinSendIntervalSeconds is < 30 or > 3600 ||
-            MaxSendsPerHour is < 1 or > 100 || MaxSendsPerDay < MaxSendsPerHour)
+        if (OtpTtlSeconds is < MinimumOtpTtlSeconds or > MaximumOtpTtlSeconds ||
+            MaxAttempts is < MinimumAttempts or > MaximumAttempts ||
+            LockoutSeconds is < MinimumLockoutSeconds or > MaximumLockoutSeconds ||
+            MinSendIntervalSeconds is < MinimumSendIntervalSeconds or > MaximumSendIntervalSeconds ||
+            MaxSendsPerHour is < MinimumSendsPerHour or > MaximumSendsPerHour ||
+            MaxSendsPerDay < MaxSendsPerHour)
         {
             throw new InvalidOperationException("SMS verification-code limits are invalid.");
         }
 
         var hmacKeyLength = DecodeHmacKey().Length;
-        if ((!string.IsNullOrWhiteSpace(OtpHmacKey) || Profiles.Count > 0) && hmacKeyLength < 32)
+        if ((!string.IsNullOrWhiteSpace(OtpHmacKey) || Profiles.Count > 0) && hmacKeyLength < MinimumHmacKeyBytes)
         {
             throw new InvalidOperationException("Sms:OtpHmacKey must be a base64-encoded key of at least 32 bytes.");
         }
 
         foreach (var (key, profile) in Profiles)
         {
-            if (string.IsNullOrWhiteSpace(key) || key.Length > 64)
+            if (string.IsNullOrWhiteSpace(key) || key.Length > MaximumProfileKeyLength)
                 throw new InvalidOperationException("SMS profile keys must contain 1 to 64 characters.");
             profile.Validate(key, isDevelopment);
         }
