@@ -7,6 +7,7 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Primitives;
 using SignaCore.Database;
 using SignaCore.Database.Entity;
+using SignaCore.Host;
 using SignaCore.Host.Http;
 using SignaCore.Host.Middleware;
 using SignaCore.Host.Security;
@@ -118,6 +119,144 @@ public sealed class PublicOidcCorsMiddlewareTests
         Assert.Equal("https://other.example.test", control.Response.Headers.AccessControlAllowOrigin.ToString());
     }
 
+    [Theory]
+    [InlineData(WellKnownEndpoints.OpenidConfiguration)]
+    [InlineData(WellKnownEndpoints.OauthAuthorizationServer)]
+    public async Task DiscoveryDocument_IsReadableByEveryRegisteredPublicOrigin(string path)
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        _ = await database.SeedAppAsync(Origin);
+        _ = await database.SeedAppAsync("https://second.example.test");
+
+        var (first, continued) = await InvokeDiscoveryAsync(database, path);
+        var (second, _) = await InvokeDiscoveryAsync(database, path, ["https://second.example.test"]);
+
+        Assert.True(continued);
+        Assert.Equal(Origin, first.Response.Headers.AccessControlAllowOrigin.ToString());
+        Assert.Equal("https://second.example.test", second.Response.Headers.AccessControlAllowOrigin.ToString());
+        Assert.False(first.Response.Headers.ContainsKey("Access-Control-Allow-Credentials"));
+        Assert.False(first.Response.Headers.ContainsKey("Access-Control-Allow-Methods"));
+        Assert.Contains("Origin", first.Response.Headers.Vary.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(WellKnownEndpoints.OpenidConfiguration)]
+    [InlineData(WellKnownEndpoints.OauthAuthorizationServer)]
+    public async Task DiscoveryDocument_IsNotReadableByUnregisteredInactiveOrConfidentialOrigins(string path)
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        _ = await database.SeedAppAsync("https://inactive.example.test", active: false);
+        _ = await database.SeedAppAsync("https://confidential.example.test",
+            clientType: OidcClientType.Confidential);
+
+        var unregistered = await InvokeDiscoveryAsync(database, path, ["https://unregistered.example.test"]);
+        var inactive = await InvokeDiscoveryAsync(database, path, ["https://inactive.example.test"]);
+        var nonPublic = await InvokeDiscoveryAsync(database, path, ["https://confidential.example.test"]);
+        var repeated = await InvokeDiscoveryAsync(database, path,
+            [Origin, "https://unregistered.example.test"]);
+
+        foreach (var (context, _) in new[] { unregistered, inactive, nonPublic, repeated })
+        {
+            Assert.True(context.Response.Headers.ContainsKey("Vary"));
+            Assert.False(context.Response.Headers.ContainsKey("Access-Control-Allow-Origin"));
+            Assert.False(context.Response.Headers.ContainsKey("Access-Control-Allow-Credentials"));
+        }
+    }
+
+    [Theory]
+    [InlineData(WellKnownEndpoints.OpenidConfiguration)]
+    [InlineData(WellKnownEndpoints.OauthAuthorizationServer)]
+    public async Task DiscoveryDocument_WithoutOriginOrNotAGet_CarriesNoPermit(string path)
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        _ = await database.SeedAppAsync(Origin);
+
+        var (anonymous, continued) = await InvokeDiscoveryAsync(database, path, origins: []);
+        var (post, _) = await InvokeDiscoveryAsync(database, path, method: HttpMethods.Post);
+
+        Assert.True(continued);
+        Assert.False(anonymous.Response.Headers.ContainsKey("Access-Control-Allow-Origin"));
+        // The permit depends on Origin, so an Origin-less response names it for caches as well.
+        Assert.Contains("Origin", anonymous.Response.Headers.Vary.ToString(), StringComparison.Ordinal);
+        Assert.False(post.Response.Headers.ContainsKey("Access-Control-Allow-Origin"));
+    }
+
+    [Theory]
+    [InlineData(WellKnownEndpoints.OpenidConfiguration)]
+    [InlineData(WellKnownEndpoints.OauthAuthorizationServer)]
+    public async Task DiscoveryDocument_CancelledBeforeTheResponseStarts_AddsNoPermit(string path)
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        _ = await database.SeedAppAsync(Origin);
+        using var aborted = new CancellationTokenSource();
+        aborted.Cancel();
+
+        var (context, _) = await InvokeDiscoveryAsync(database, path, abort: aborted);
+
+        Assert.False(context.Response.Headers.ContainsKey("Access-Control-Allow-Origin"));
+    }
+
+    [Theory]
+    [InlineData(WellKnownEndpoints.OpenidConfiguration)]
+    [InlineData(WellKnownEndpoints.OauthAuthorizationServer)]
+    public async Task DiscoveryPreflight_AdmitsOnlyGetForARegisteredPublicOrigin(string path)
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        _ = await database.SeedAppAsync(Origin);
+
+        var bare = await InvokeDiscoveryPreflightAsync(database, path, "GET");
+        var accept = await InvokeDiscoveryPreflightAsync(database, path, "GET", "Accept");
+        var probe = await InvokeDiscoveryPreflightAsync(database, path, "GET", "X-Probe");
+        var post = await InvokeDiscoveryPreflightAsync(database, path, "POST");
+        var stranger = await InvokeDiscoveryPreflightAsync(database, path, "GET",
+            origins: ["https://unregistered.example.test"]);
+        var anonymous = await InvokeDiscoveryPreflightAsync(database, path, "GET", origins: []);
+
+        foreach (var context in new[] { bare, accept })
+        {
+            Assert.Equal(StatusCodes.Status204NoContent, context.Response.StatusCode);
+            Assert.Equal(Origin, context.Response.Headers.AccessControlAllowOrigin.ToString());
+            Assert.Equal("GET", context.Response.Headers.AccessControlAllowMethods.ToString());
+            Assert.False(context.Response.Headers.ContainsKey("Access-Control-Allow-Credentials"));
+            Assert.Contains("Access-Control-Request-Method", context.Response.Headers.Vary.ToString(), StringComparison.Ordinal);
+        }
+
+        Assert.Equal("Accept", accept.Response.Headers.AccessControlAllowHeaders.ToString());
+        foreach (var context in new[] { probe, post, stranger, anonymous })
+        {
+            Assert.Equal(StatusCodes.Status204NoContent, context.Response.StatusCode);
+            Assert.False(context.Response.Headers.ContainsKey("Access-Control-Allow-Origin"));
+        }
+    }
+
+    [Theory]
+    [InlineData("/.well-known/OpenID-Configuration")]
+    [InlineData("/.well-known/OAuth-Authorization-Server")]
+    public async Task DiscoveryRoute_IsMatchedTheWayRoutingMatchesIt(string path)
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        _ = await database.SeedAppAsync(Origin);
+
+        var (context, _) = await InvokeDiscoveryAsync(database, path);
+
+        Assert.Equal(Origin, context.Response.Headers.AccessControlAllowOrigin.ToString());
+    }
+
+    [Theory]
+    [InlineData(WellKnownEndpoints.Jwks)]
+    [InlineData(WellKnownEndpoints.JwksJson)]
+    public async Task JwksRoute_IsNotOwnedByThisMiddleware(string path)
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        _ = await database.SeedAppAsync(Origin);
+
+        var (context, continued) = await InvokeDiscoveryAsync(database, path);
+
+        Assert.True(continued);
+        Assert.False(context.Response.Headers.ContainsKey("Access-Control-Allow-Origin"));
+        Assert.False(context.Response.Headers.ContainsKey("Vary"));
+    }
+
     private static FormCollection Form(params (string Name, string Value)[] fields) =>
         new(fields.GroupBy(field => field.Name).ToDictionary(
             group => group.Key,
@@ -167,6 +306,67 @@ public sealed class PublicOidcCorsMiddlewareTests
         await using var db = database.CreateContext();
         await middleware.InvokeAsync(context, db, new ProductionEnvironment());
         await responseStart.StartResponseAsync();
+        return context;
+    }
+
+    /// <summary>
+    /// Runs one Discovery request through the middleware the way a browser client sends it: no
+    /// form, no application binding, and the registered OnStarting callbacks replayed.
+    /// </summary>
+    private static async Task<(HttpContext Context, bool Continued)> InvokeDiscoveryAsync(
+        TestDatabase database,
+        string path,
+        string[]? origins = null,
+        string method = "GET",
+        CancellationTokenSource? abort = null)
+    {
+        var context = NewSimpleRequest(path, method);
+        context.Request.Headers.Origin = origins ?? [Origin];
+        if (abort is not null)
+        {
+            context.RequestAborted = abort.Token;
+        }
+
+        var continued = false;
+        var middleware = new PublicOidcCorsMiddleware(_ =>
+        {
+            continued = true;
+            return Task.CompletedTask;
+        });
+        await using var db = database.CreateContext();
+        await middleware.InvokeAsync(context, db, new ProductionEnvironment());
+        await ((ResponseStartFeature)context.Features.Get<IHttpResponseFeature>()!).StartResponseAsync();
+        return (context, continued);
+    }
+
+    private static async Task<HttpContext> InvokeDiscoveryPreflightAsync(
+        TestDatabase database,
+        string path,
+        string method,
+        string? requestedHeaders = null,
+        string[]? origins = null)
+    {
+        var context = NewSimpleRequest(path, HttpMethods.Options);
+        context.Request.Headers.Origin = origins ?? [Origin];
+        context.Request.Headers.AccessControlRequestMethod = method;
+        if (requestedHeaders is not null)
+        {
+            context.Request.Headers.AccessControlRequestHeaders = requestedHeaders;
+        }
+
+        var middleware = new PublicOidcCorsMiddleware(_ => Task.CompletedTask);
+        await using var db = database.CreateContext();
+        await middleware.InvokeAsync(context, db, new ProductionEnvironment());
+        return context;
+    }
+
+    private static HttpContext NewSimpleRequest(string path, string method)
+    {
+        var context = new DefaultHttpContext();
+        var responseStart = new ResponseStartFeature(context.Features.Get<IHttpResponseFeature>()!);
+        context.Features.Set<IHttpResponseFeature>(responseStart);
+        context.Request.Method = method;
+        context.Request.Path = path;
         return context;
     }
 

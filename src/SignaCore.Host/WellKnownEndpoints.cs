@@ -25,6 +25,12 @@ public static class WellKnownEndpoints
     /// <summary>De-facto alias for <see cref="Jwks"/>, serving the same document.</summary>
     public const string JwksJson = "/.well-known/jwks.json";
 
+    /// <summary>OpenID Connect Discovery 1.0 provider configuration route.</summary>
+    public const string OpenidConfiguration = "/.well-known/openid-configuration";
+
+    /// <summary>RFC 8414 authorization-server metadata route, serving the same document.</summary>
+    public const string OauthAuthorizationServer = "/.well-known/oauth-authorization-server";
+
     /// <summary>
     /// True for either JWKS route. Used by the pipeline stages that treat the key set as
     /// infrastructure — rate-limiting exemptions and the JWKS-specific limiter — so an alias request
@@ -35,4 +41,13 @@ public static class WellKnownEndpoints
     public static bool IsJwks(string path) =>
         string.Equals(path, Jwks, StringComparison.OrdinalIgnoreCase) ||
         string.Equals(path, JwksJson, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True for either Discovery metadata route, for the same reason and with the same
+    /// case-insensitive comparison as <see cref="IsJwks"/>: one document is served under two
+    /// names, so the Public Origin CORS permit must not treat them differently.
+    /// </summary>
+    public static bool IsDiscovery(string path) =>
+        string.Equals(path, OpenidConfiguration, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(path, OauthAuthorizationServer, StringComparison.OrdinalIgnoreCase);
 }
