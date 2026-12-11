@@ -2,12 +2,14 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SignaCore.Database;
 using SignaCore.Database.Entity;
+using SignaCore.Domain;
 using SignaCore.Domain.Services;
 using SignaCore.Host;
 using Xunit;
@@ -660,7 +662,119 @@ public sealed class OAuthInteractiveRefreshRotationTests : IClassFixture<Identit
         Assert.Contains("authorization_code", grants);
     }
 
+    // ---- Acceptance 8: the claims callback enrichment ----
+
+    [Fact]
+    public async Task Refresh_CarriesTheClaimsCallbackEnrichmentIntoTheNewAccessToken()
+    {
+        var seeded = await SeedRedeemedFamilyAsync();
+        const string callbackUrl = "https://claims.example.test/permissions";
+        await RegisterCallbackAsync(seeded, callbackUrl);
+        var callback = new RecordingCallbackService((_, _, _) => Task.FromResult(
+            new List<Claim>
+            {
+                new(IdentityConstants.ClaimRole, "orders"),
+                new("department", "fulfilment")
+            }));
+        using var host = _fixture.WithTestServices(services =>
+            services.AddScoped<ICallbackService>(_ => callback));
+        using var http = host.CreateClient();
+        http.DefaultRequestHeaders.Authorization = BasicHeader(AppId, AppSecret);
+
+        using var response = await http.PostAsync("/oauth2/token",
+            RefreshForm(seeded.RefreshToken), TestContext.Current.CancellationToken);
+
+        var body = await AssertPs15SuccessAsync(response, seeded);
+        // Asked once, for the family's own account, at the registered URL.
+        Assert.Equal((callbackUrl, seeded.AccountId.ToString()), Assert.Single(callback.Requests));
+        var accessToken = new JwtSecurityTokenHandler().ReadJwtToken(body.AccessToken);
+        Assert.Equal("orders", accessToken.Claims.Single(claim => claim.Type == IdentityConstants.ClaimRole).Value);
+        Assert.Equal("fulfilment", accessToken.Claims.Single(claim => claim.Type == "department").Value);
+        // The ID token keeps its own closed claim policy.
+        var idToken = new JwtSecurityTokenHandler().ReadJwtToken(body.IdToken);
+        Assert.DoesNotContain(idToken.Claims, claim => claim.Type is IdentityConstants.ClaimRole or "department");
+    }
+
+    [Fact]
+    public async Task Refresh_AskTheCallbackAgainSoAWithdrawalOrFailureReachesTheNextToken()
+    {
+        var seeded = await SeedRedeemedFamilyAsync();
+        const string callbackUrl = "https://claims.example.test/permissions";
+        await RegisterCallbackAsync(seeded, callbackUrl);
+        var current = new List<Claim> { new("department", "fulfilment") };
+        var failing = false;
+        var callback = new RecordingCallbackService((_, _, _) => failing
+            ? throw new InvalidOperationException("The application's claims endpoint is down.")
+            : Task.FromResult(current.ToList()));
+        using var host = _fixture.WithTestServices(services =>
+            services.AddScoped<ICallbackService>(_ => callback));
+        using var http = host.CreateClient();
+        http.DefaultRequestHeaders.Authorization = BasicHeader(AppId, AppSecret);
+        var token = TestContext.Current.CancellationToken;
+
+        using var first = await http.PostAsync("/oauth2/token", RefreshForm(seeded.RefreshToken), token);
+        var firstBody = await AssertPs15SuccessAsync(first, seeded);
+        Assert.Contains(ReadClaims(firstBody.AccessToken), claim => claim.Type == "department");
+
+        // The application withdraws the claim: the next token no longer carries it.
+        current.Clear();
+        using var second = await http.PostAsync("/oauth2/token", RefreshForm(firstBody.RefreshToken), token);
+        var secondBody = await AssertPs15SuccessAsync(second, seeded);
+        Assert.DoesNotContain(ReadClaims(secondBody.AccessToken), claim => claim.Type == "department");
+
+        // A failing callback costs the enrichment, never the rotation.
+        current.Add(new Claim("department", "returns-later"));
+        failing = true;
+        using var third = await http.PostAsync("/oauth2/token", RefreshForm(secondBody.RefreshToken), token);
+        var thirdBody = await AssertPs15SuccessAsync(third, seeded);
+        Assert.DoesNotContain(ReadClaims(thirdBody.AccessToken), claim => claim.Type == "department");
+
+        failing = false;
+        using var fourth = await http.PostAsync("/oauth2/token", RefreshForm(thirdBody.RefreshToken), token);
+        var fourthBody = await AssertPs15SuccessAsync(fourth, seeded);
+        Assert.Equal("returns-later", ReadClaims(fourthBody.AccessToken)
+            .Single(claim => claim.Type == "department").Value);
+
+        // One request per rotation, always for the same account at the same URL.
+        Assert.Equal(4, callback.Requests.Count);
+        Assert.All(callback.Requests, request =>
+            Assert.Equal((callbackUrl, seeded.AccountId.ToString()), request));
+    }
+
     // ---- Seeding and helpers ----
+
+    /// <summary>
+    /// Stands in for the application's claims endpoint, so the HTTP contract of the refresh branch
+    /// runs without outbound HTTP. <c>CallbackService</c> has its own tests for the HTTP part.
+    /// </summary>
+    private sealed class RecordingCallbackService(
+        Func<string, string, CancellationToken, Task<List<Claim>>> respond) : ICallbackService
+    {
+        public List<(string CallbackUrl, string UserId)> Requests { get; } = [];
+
+        public Task<List<Claim>> FetchExternalClaimsAsync(
+            string callbackUrl,
+            string userId,
+            CancellationToken cancellationToken = default)
+        {
+            Requests.Add((callbackUrl, userId));
+            return respond(callbackUrl, userId, cancellationToken);
+        }
+    }
+
+    private async Task RegisterCallbackAsync(SeededFamily seeded, string callbackUrl)
+    {
+        using var scope = _fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
+        var app = await db.AppRegistrations.SingleAsync(row => row.Id == seeded.ApplicationId,
+            TestContext.Current.CancellationToken);
+        app.CallbackUrl = callbackUrl;
+        app.CallbackExpiresAt = null;
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+    }
+
+    private static List<Claim> ReadClaims(string jwt) =>
+        new JwtSecurityTokenHandler().ReadJwtToken(jwt).Claims.ToList();
 
     private sealed record SeededFamily(
         string RefreshToken,

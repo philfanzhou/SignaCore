@@ -133,6 +133,20 @@ consumption and child creation and exposes no token bytes. Cancellation before c
 result. After commit, state is authoritative; a lost response or caller retry presents a consumed
 credential and follows reuse behavior (`EV-18`, `SC-16`, `SC-20`).
 
+## Callback claims
+
+The new access token carries the application's claims callback under the same terms as the
+code-redemption token (`PS-13`). The callback is asked again for every rotation, before the
+transaction opens, for the family's own account, and only for an application that registered one.
+Nothing is stored with the root: a claim the application withdrew is gone by the next refresh, and
+one it granted appears then. A callback that fails or times out costs the enrichment and nothing
+else; the rotation still commits with the basic claims. The ID token keeps its own claim policy and
+carries no callback claims. A replay issues no token and does not reach the callback.
+
+The bootstrap-administrator role is not part of this. `EV-29` mints the access token without the
+role injection that code redemption applies, so a refreshed access token carries an administrator
+role only when the callback itself returns it.
+
 ## Concurrent rotation and reuse
 
 `EV-29` is the only successful transition. With two callers, the session/root/member locks,
