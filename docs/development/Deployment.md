@@ -47,9 +47,10 @@ additional Docker Hub frontend pull. Both AWS Public ECR and Docker Hub impose a
 shared runner egress can exhaust them even when a change is correct.
 
 The final stage also runs a targeted `apt-get install --only-upgrade` of the Ubuntu `openssl` and
-`libssl3t64` packages to clear CVE-2026-84782 from the floating `aspnet:10.0` tag. Only these two
-packages are upgraded; once the base image carries the fixed version the step becomes a no-op, and
-the CI Trivy gate remains the independent guard.
+`libssl3t64` packages to clear CVE-2026-84782 from the floating `aspnet:10.0` tag, of `apt` and
+`libapt-pkg6.0t64` to clear CVE-2026-109518, and of `libc6` and `libc-bin` to clear
+CVE-2026-136270. Only these packages are upgraded; once the base image carries the fixed versions
+the step becomes a no-op, and the CI Trivy gate remains the independent guard.
 
 CI uses `.github/scripts/resolve_official_image.py` with the fixed `node` or `postgres` profile.
 It pulls Linux/amd64 content from AWS first, then the corresponding `docker.io/library/` official
@@ -332,8 +333,10 @@ schema and refresh-token digest format are unchanged.
 Administrators register exact Origins on active Public applications through the authenticated
 management API. `POST /oauth2/token` and `GET /oauth2/userinfo` admit only the matching
 application's registered Origin on actual responses. Preflights check the active Public Origin
-union and the endpoint's exact method and header. The AdminWeb allow list does not apply to
-`/oauth2`; no Public Origin permits authorization, revoke, or logout. A token response is
+union and the endpoint's exact method and header. Both Discovery documents are readable by every
+registered Public Origin, because a browser client has to read them before it holds a code or a
+token; the JWKS routes are not. The AdminWeb allow list does not apply to `/oauth2` or to the
+Discovery documents; no Public Origin permits authorization, revoke, or logout. A token response is
 readable for Code redemption and refresh rotation alike, and only after client authentication has
 selected that application. Keep browser
 credentials out of cookies and use HTTPS, PKCE, and a suitable script isolation policy.

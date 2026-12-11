@@ -61,8 +61,9 @@ registered, and neither failure repairs the configuration.
    - `identitySessionMaxAgeSeconds` optionally forces a new sign-in for this application once that
      many seconds have passed since the user authenticated (at most 12 hours).
 5. **Public browser clients only:** register the exact browser Origin with
-   `PUT /api/admin/apps/{appId}/oidc/allowed-origins`. It only lets that Origin read the token and
-   UserInfo responses; see [Public Origin CORS](../oidc/TokenEndpoint.md#public-origin-cors).
+   `PUT /api/admin/apps/{appId}/oidc/allowed-origins`. It only lets that Origin read the Discovery
+   documents and the token and UserInfo responses; see
+   [Public Origin CORS](../oidc/TokenEndpoint.md#public-origin-cors).
 6. **SMS sign-in (optional):** see [SMS sign-in](#sms-sign-in-optional).
 
 Existing SignaCore accounts sign in unchanged; no account needs to be re-created.

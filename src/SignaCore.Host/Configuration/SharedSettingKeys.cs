@@ -33,6 +33,7 @@ internal static class SharedSettingKeys
             [SystemSettingKeys.CallbackAllowedDomains] = "callback.allowed_domains",
             [SystemSettingKeys.CallbackAllowPrivateAddresses] = "callback.allow_private_addresses",
             [SystemSettingKeys.CallbackRequireHttps] = "callback.require_https",
+            [SystemSettingKeys.CallbackAdditionalCustomClaims] = "callback.additional_custom_claims",
             [SystemSettingKeys.ReverseProxyKnownProxies] = "reverse_proxy.known_proxies",
 
             // ---- SMS ----

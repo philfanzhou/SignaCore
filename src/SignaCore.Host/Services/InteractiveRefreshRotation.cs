@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Claims;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.IdentityModel.Tokens;
 using ServiceMantle.Audit;
@@ -123,10 +124,11 @@ public sealed class InteractiveRefreshRotationOutcome
 /// Same transaction shape as <see cref="AuthorizationCodeRedemption"/>: the explicit
 /// transaction runs as a whole inside <c>CreateExecutionStrategy()</c> (<c>PS-22</c>), the locks
 /// follow the canonical session-root-member order (<c>Persistence.md</c>), and no external HTTP
-/// runs under a held lock — the refresh path performs none at all. The child id, raw token, and
-/// digest are generated once per HTTP attempt, outside the strategy lambda, so a replayed
-/// attempt reuses the same bytes, never creates a second child, and recognizes its own committed
-/// child instead of classifying itself as an attack.
+/// runs under a held lock — the claims callback and the signing-key refresh both run before the
+/// transaction opens. The child id, raw token, and digest are generated once per HTTP attempt,
+/// outside the strategy lambda, so a replayed attempt reuses the same bytes, never creates a
+/// second child, and recognizes its own committed child instead of classifying itself as an
+/// attack.
 /// </remarks>
 public sealed class InteractiveRefreshRotation(
     IRefreshTokenRepository refreshTokens,
@@ -144,7 +146,8 @@ public sealed class InteractiveRefreshRotation(
     IdentityDbContext dbContext,
     AdminIdentityOptions adminIdentityOptions,
     ISmsAdmissionService smsAdmissions,
-    ILogger<InteractiveRefreshRotation> logger)
+    ILogger<InteractiveRefreshRotation> logger,
+    ICallbackService? callbackService = null)
 {
     public const string GrantType = IdentityConstants.GrantTypeRefreshToken;
 
@@ -319,7 +322,7 @@ public sealed class InteractiveRefreshRotation(
         if (member.ConsumedAt is not null)
         {
             return InteractiveRefreshDispatch.From(await ExecuteRotationTransactionAsync(
-                app, member, signingKey: null, now, clientIp, correlationId, cancellationToken));
+                app, member, signingKey: null, enrichment: [], now, clientIp, correlationId, cancellationToken));
         }
 
         if (member.IsRevoked || now >= member.ExpiresAt)
@@ -335,6 +338,12 @@ public sealed class InteractiveRefreshRotation(
             return InteractiveRefreshDispatch.From(InvalidGrant());
         }
 
+        // The refreshed access token carries the application's callback claims under the same
+        // terms as the first one. The callback is asked again rather than snapshotted, so a claim
+        // the application withdrew is gone by the next refresh. It runs before the transaction
+        // opens: external HTTP never runs under a held lock.
+        var enrichment = await FetchEnrichmentClaimsAsync(app, member.AccountId, cancellationToken);
+
         await keyManager.RefreshKeysAsync(cancellationToken);
         var signingKey = keyManager.GetCurrentKey();
 
@@ -342,6 +351,7 @@ public sealed class InteractiveRefreshRotation(
             app,
             member,
             signingKey,
+            enrichment,
             now,
             clientIp,
             correlationId,
@@ -349,15 +359,54 @@ public sealed class InteractiveRefreshRotation(
     }
 
     /// <summary>
+    /// The application's claims callback on the terms code redemption already uses: only for an
+    /// application that registered one, outside any transaction, and a callback that fails or
+    /// times out leaves the basic claims in place instead of failing the rotation. The token is
+    /// never richer than what the callback just confirmed.
+    /// </summary>
+    private async Task<List<Claim>> FetchEnrichmentClaimsAsync(
+        AppRegistrationEntity app,
+        Guid accountId,
+        CancellationToken cancellationToken)
+    {
+        var enrichment = new List<Claim>();
+        if (app.CallbackUrl is null || callbackService is null)
+        {
+            return enrichment;
+        }
+
+        try
+        {
+            enrichment.AddRange(await callbackService.FetchExternalClaimsAsync(
+                app.CallbackUrl, accountId.ToString(), cancellationToken));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "Callback request failed, continuing with basic claims: AppId={AppId}",
+                LogValueSanitizer.Sanitize(app.AppId));
+        }
+
+        return enrichment;
+    }
+
+    /// <summary>
     /// The <c>EV-29</c>–<c>EV-32</c> transaction: session lock first, then the application's shared
     /// policy lock, then the family root, then the presented member; the authoritative binding,
     /// state, and live-predicate rechecks under the captured instant; both signatures; the conditional consumption; the unique child; and
     /// the commit — after which, and only after which, the token bytes leave this service.
+    /// <paramref name="enrichment"/> is the callback claims resolved before the transaction; the
+    /// reuse disposal never issues a token and passes an empty list.
     /// </summary>
     private async Task<InteractiveRefreshRotationOutcome> ExecuteRotationTransactionAsync(
         AppRegistrationEntity app,
         RefreshTokenEntity member,
         RsaSecurityKey? signingKey,
+        IReadOnlyList<Claim> enrichment,
         DateTimeOffset now,
         string? clientIp,
         string? correlationId,
@@ -534,7 +583,7 @@ public sealed class InteractiveRefreshRotation(
                         lockedMember.Scope!,
                         displayName,
                         lockedAccount.Nickname,
-                        EnrichmentClaims: [],
+                        enrichment,
                         ClientType: currentApplication.ClientType),
                     signingKey,
                     now)

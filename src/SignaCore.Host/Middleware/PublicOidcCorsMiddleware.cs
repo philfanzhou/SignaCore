@@ -10,6 +10,12 @@ namespace SignaCore.Host.Middleware;
 /// <summary>
 /// A preflight admits only a registered Public Origin and the endpoint's exact request shape.
 /// Actual responses require a validated application binding; the preflight never supplies one.
+/// <para>
+/// The Discovery metadata is the one route without an application to bind: it is public and
+/// identical for every caller, so any Origin registered to an active Public application reads it.
+/// A browser client reads it before it holds anything, so without this it could never learn the
+/// endpoints it is registered to call.
+/// </para>
 /// </summary>
 public sealed class PublicOidcCorsMiddleware(RequestDelegate next)
 {
@@ -21,7 +27,8 @@ public sealed class PublicOidcCorsMiddleware(RequestDelegate next)
     {
         var token = context.Request.Path == "/oauth2/token";
         var userInfo = context.Request.Path == "/oauth2/userinfo";
-        if (!token && !userInfo)
+        var discovery = WellKnownEndpoints.IsDiscovery(context.Request.Path.Value ?? string.Empty);
+        if (!token && !userInfo && !discovery)
         {
             await next(context);
             return;
@@ -34,21 +41,19 @@ public sealed class PublicOidcCorsMiddleware(RequestDelegate next)
             context.Response.Headers.CacheControl = "no-store";
             context.Response.Headers.Pragma = "no-cache";
             context.Response.StatusCode = StatusCodes.Status204NoContent;
-            if (origin is null || !ValidPreflight(context.Request, token))
+            if (origin is null || !ValidPreflight(context.Request, token, discovery))
             {
                 return;
             }
 
-            var registered = await database.AppAllowedOrigins.AsNoTracking().AnyAsync(
-                row => row.CanonicalOrigin == origin
-                    && row.AppRegistration.IsActive
-                    && row.AppRegistration.ClientType == OidcClientType.Public,
-                context.RequestAborted);
+            var registered = await IsRegisteredPublicOriginAsync(database, origin, context.RequestAborted);
             if (registered && !context.RequestAborted.IsCancellationRequested)
             {
                 context.Response.Headers.AccessControlAllowOrigin = origin;
                 context.Response.Headers.AccessControlAllowMethods = token ? "POST" : "GET";
-                context.Response.Headers.AccessControlAllowHeaders = token ? "Content-Type" : "Authorization";
+                context.Response.Headers.AccessControlAllowHeaders = token
+                    ? "Content-Type"
+                    : discovery ? "Accept" : "Authorization";
             }
 
             return;
@@ -62,6 +67,17 @@ public sealed class PublicOidcCorsMiddleware(RequestDelegate next)
                 if (context.RequestAborted.IsCancellationRequested
                     || !(token ? HttpMethods.IsPost(context.Request.Method) : HttpMethods.IsGet(context.Request.Method)))
                 {
+                    return;
+                }
+
+                if (discovery)
+                {
+                    var registered = await IsRegisteredPublicOriginAsync(database, origin, context.RequestAborted);
+                    if (registered && !context.RequestAborted.IsCancellationRequested)
+                    {
+                        context.Response.Headers.AccessControlAllowOrigin = origin;
+                    }
+
                     return;
                 }
 
@@ -84,12 +100,7 @@ public sealed class PublicOidcCorsMiddleware(RequestDelegate next)
                     return;
                 }
 
-                var allowed = await database.AppAllowedOrigins.AsNoTracking().AnyAsync(
-                    row => row.CanonicalOrigin == origin
-                        && row.AppRegistration.AppId == appId
-                        && row.AppRegistration.IsActive
-                        && row.AppRegistration.ClientType == OidcClientType.Public,
-                    context.RequestAborted);
+                var allowed = await IsRegisteredOriginOfAppAsync(database, origin, appId, context.RequestAborted);
                 if (allowed && !context.RequestAborted.IsCancellationRequested)
                 {
                     context.Response.Headers.AccessControlAllowOrigin = origin;
@@ -99,6 +110,31 @@ public sealed class PublicOidcCorsMiddleware(RequestDelegate next)
 
         await next(context);
     }
+
+    // The Discovery metadata and every preflight bind to no application, so one exact Origin
+    // registered to any active Public application is enough. The preflight cannot bind an
+    // application because it carries no token form.
+    private static Task<bool> IsRegisteredPublicOriginAsync(
+        IdentityDbContext database,
+        string origin,
+        CancellationToken cancellationToken) =>
+        database.AppAllowedOrigins.AsNoTracking().AnyAsync(
+            row => row.CanonicalOrigin == origin
+                && row.AppRegistration.IsActive
+                && row.AppRegistration.ClientType == OidcClientType.Public,
+            cancellationToken);
+
+    private static Task<bool> IsRegisteredOriginOfAppAsync(
+        IdentityDbContext database,
+        string origin,
+        string appId,
+        CancellationToken cancellationToken) =>
+        database.AppAllowedOrigins.AsNoTracking().AnyAsync(
+            row => row.CanonicalOrigin == origin
+                && row.AppRegistration.AppId == appId
+                && row.AppRegistration.IsActive
+                && row.AppRegistration.ClientType == OidcClientType.Public,
+            cancellationToken);
 
     private static string? ReadOrigin(HttpContext context, bool development)
     {
@@ -125,13 +161,26 @@ public sealed class PublicOidcCorsMiddleware(RequestDelegate next)
         string.Equals(grantType, "authorization_code", StringComparison.Ordinal)
         || string.Equals(grantType, "refresh_token", StringComparison.Ordinal);
 
-    private static bool ValidPreflight(HttpRequest request, bool token)
+    private static bool ValidPreflight(HttpRequest request, bool token, bool discovery)
     {
         var method = request.Headers.AccessControlRequestMethod;
+        if (method.Count != 1
+            || !string.Equals(method[0], token ? "POST" : "GET", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
         var headers = request.Headers.AccessControlRequestHeaders;
-        return method.Count == 1
-            && string.Equals(method[0], token ? "POST" : "GET", StringComparison.Ordinal)
-            && headers.Count == 1
+        // A Discovery read needs no header a browser has to clear, so an absent list is the normal
+        // shape; Accept is the only one admitted when a client library lists it anyway.
+        if (discovery)
+        {
+            return headers.Count == 0
+                || (headers.Count == 1
+                    && string.Equals(headers[0], "accept", StringComparison.OrdinalIgnoreCase));
+        }
+
+        return headers.Count == 1
             && string.Equals(headers[0], token ? "content-type" : "authorization", StringComparison.OrdinalIgnoreCase);
     }
 

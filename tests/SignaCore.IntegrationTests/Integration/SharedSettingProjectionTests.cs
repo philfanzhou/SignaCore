@@ -32,7 +32,7 @@ public sealed class SharedSettingProjectionTests : IClassFixture<IdentityServerF
         var service = _fixture.Services.GetRequiredService<ServiceSettingQueryService>();
         var definitions = service.GetDefinitions();
 
-        Assert.Equal(45, definitions.Count);
+        Assert.Equal(46, definitions.Count);
         Assert.Equal(
             definitions.Select(definition => definition.Key).Order(StringComparer.Ordinal),
             definitions.Select(definition => definition.Key));

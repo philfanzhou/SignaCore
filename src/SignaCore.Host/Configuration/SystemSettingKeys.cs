@@ -38,6 +38,12 @@ internal static class SystemSettingKeys
     public const string CallbackAllowPrivateAddresses = "Callback:AllowPrivateAddresses";
     public const string CallbackRequireHttps = "Callback:RequireHttps";
 
+    /// <summary>
+    /// Custom claim type names a callback may return in addition to the names every deployment
+    /// admits. A JSON array; empty means the built-in names only.
+    /// </summary>
+    public const string CallbackAdditionalCustomClaims = "Callback:AdditionalCustomClaims";
+
     public const string ReverseProxyKnownProxies = "ReverseProxy:KnownProxies";
 
     public const string SmsOtpTtlSeconds = "Sms:OtpTtlSeconds";

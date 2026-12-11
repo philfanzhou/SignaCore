@@ -590,10 +590,13 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI(c => c.SwaggerEndpoint("/swagger/v1/swagger.json", "Identity Service API v1"));
 }
 app.UseMiddleware<ExceptionHandlingMiddleware>();
-// Public OIDC CORS owns the exact token and UserInfo routes. No /oauth2 path inherits AdminWeb.
+// Public OIDC CORS owns the exact token, UserInfo, and Discovery metadata routes. No /oauth2 path
+// and no Discovery document inherits AdminWeb: the admin console's Origins are not the browser
+// clients' Origins, and a Public client has to read the metadata before it holds anything.
 app.Use((context, next) =>
 {
-    if (context.Request.Path.StartsWithSegments("/oauth2", StringComparison.Ordinal))
+    if (context.Request.Path.StartsWithSegments("/oauth2", StringComparison.Ordinal)
+        || WellKnownEndpoints.IsDiscovery(context.Request.Path.Value ?? string.Empty))
     {
         return next(context);
     }
@@ -718,8 +721,8 @@ IResult BuildDiscoveryDocument(HttpContext httpContext, IConfiguration configura
             httpContext.RequestServices.GetRequiredService<ValidatorFactory>().GetSupportedGrantTypes())
         .ToMetadata());
 
-app.MapGet("/.well-known/openid-configuration", BuildDiscoveryDocument);
-app.MapGet("/.well-known/oauth-authorization-server", BuildDiscoveryDocument);
+app.MapGet(WellKnownEndpoints.OpenidConfiguration, BuildDiscoveryDocument);
+app.MapGet(WellKnownEndpoints.OauthAuthorizationServer, BuildDiscoveryDocument);
 
 // ---- JWKS Discovery ----
 // One handler, two routes. Discovery advertises WellKnownEndpoints.Jwks; the .json alias exists
