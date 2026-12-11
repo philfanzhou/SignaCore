@@ -141,6 +141,10 @@ public static class ServiceCollectionExtensions
             callbackAllowedDomains,
             callbackAllowPrivateAddresses,
             callbackRequireHttps));
+        // The custom claim names a callback may use beyond the ones every deployment admits. Read
+        // once at startup: like every managed setting, a change takes effect after a restart.
+        var callbackAdditionalCustomClaims = configuration.GetSection("Callback:AdditionalCustomClaims").Get<string[]>() ?? [];
+        services.AddSingleton(new CallbackClaimPolicy(callbackAdditionalCustomClaims));
         services.AddHttpClient("Callback", client =>
             {
                 client.Timeout = TimeSpan.FromSeconds(IdentityConstants.CallbackTimeoutSeconds);

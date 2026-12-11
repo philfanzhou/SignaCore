@@ -127,12 +127,27 @@ Origin union and exact method and header. No new configuration key is required.
 | `Callback:AllowedDomains` | `[]` | Explicit allowlist, preferred over relying on address filtering alone |
 | `Callback:AllowPrivateAddresses` | `false` | |
 | `Callback:RequireHttps` | `false` | |
+| `Callback:AdditionalCustomClaims` | `[]` | Custom claim names a callback may return in addition to the built-in ones; see below |
 
 Callback connections reject local, private, link-local, multicast, reserved, and cloud metadata
 address ranges. The address is checked in the actual TCP connection path to prevent DNS rebinding
 between validation and connection. Redirects are not followed, and system HTTP proxies are bypassed
 so the checked endpoint is the endpoint actually reached. Enable private or plain-HTTP callbacks only
 for a deliberately isolated internal deployment.
+
+A callback answers with `roles`, `permissions`, and `customClaims`. A `customClaims` name is taken
+only when it is one every deployment admits — `department`, `class_name`, `grade`, `subject`,
+`school`, `organization`, `title` — or one listed in `Callback:AdditionalCustomClaims`, a JSON array
+of names. Each listed name is 1–128 printable ASCII characters without spaces, the list holds at
+most 50, and a change applies after a restart. A claim type SignaCore writes itself (`sub`, `aud`,
+`iss`, `exp`, `scope`, `client_id`, `sid`, `name`, and the other token binding claims), and the two
+types the callback sets through `roles` and `permissions`, are never taken from `customClaims`:
+such a name is refused when the setting is saved and skipped in a callback answer.
+
+`Callback:AdditionalCustomClaims` adds no schema change on either provider: an aggregate written
+before the key existed loads with the built-in claim names only. Before rolling back to a release
+that does not know the key, delete it through this version's management interface with
+`value=null`; an older release may refuse to start on an unknown persisted key.
 
 ### SMS
 

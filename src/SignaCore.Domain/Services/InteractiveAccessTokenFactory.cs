@@ -92,10 +92,10 @@ public sealed class InteractiveAccessTokenFactory : IInteractiveAccessTokenFacto
     /// <summary>
     /// The closed reserved-claim set of <c>PS-13</c>: binding claims only this constructor writes,
     /// each exactly once. Enrichment claims of any of these types (case-insensitive) are dropped
-    /// as defense in depth — the current callback whitelist cannot produce them — and only the
-    /// dropped count is logged, never a type or a value.
+    /// as defense in depth — <see cref="CallbackClaimPolicy"/> already refuses them at the
+    /// callback boundary — and only the dropped count is logged, never a type or a value.
     /// </summary>
-    private static readonly HashSet<string> ReservedClaimTypes = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly HashSet<string> ReservedClaimTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         "iss", "sub", "aud", "exp", "nbf", "iat", "jti",
         "client_id", "scope", "sid", "auth_method", "typ",

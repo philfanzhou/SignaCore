@@ -36,4 +36,6 @@ its own SMS switch.
 | Consul | Optional service registration and discovery; not a configuration source |
 | Loki / OTLP / Prometheus | Logs, traces, and metrics; Loki requires an `https` endpoint and an `Authorization` value (see [Configuration](../development/Configuration.md#logging-and-loki)), `/metrics` requires registered application credentials, and OTLP requires HTTPS (see [Configuration](../development/Configuration.md#metrics-and-traces)) |
 
-Callbacks must pass the configured allowed-domain policy and should use HTTPS.
+Callbacks must pass the configured allowed-domain policy and should use HTTPS. A callback answers
+with `roles`, `permissions`, and `customClaims`; which `customClaims` names are taken is fixed by the
+[callback security](../development/Configuration.md#callback-security) policy.

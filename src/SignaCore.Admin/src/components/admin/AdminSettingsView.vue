@@ -91,6 +91,7 @@ const settingLabels: Record<string, string> = {
   "callback.allowed_domains": "回调允许域名",
   "callback.allow_private_addresses": "允许回调到私有地址",
   "callback.require_https": "回调必须使用 HTTPS",
+  "callback.additional_custom_claims": "回调额外允许的自定义声明名",
   "reverse_proxy.known_proxies": "可信反向代理",
   "sms.otp_ttl_seconds": "验证码有效期（秒）",
   "sms.max_attempts": "最大验证次数",

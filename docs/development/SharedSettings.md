@@ -18,7 +18,7 @@ issue #556); see [System settings retirement](../database/system-settings-retire
 
 | Capability | Registration |
 | --- | --- |
-| Runtime definitions (45 unique keys) | `ServiceSettingDefinitions` plus shared `GrafanaLokiSettingDefinitions` and `OtlpSettingDefinitions`; product `Table` retains legacy/UI metadata for every key |
+| Runtime definitions (46 unique keys) | `ServiceSettingDefinitions` plus shared `GrafanaLokiSettingDefinitions` and `OtlpSettingDefinitions`; product `Table` retains legacy/UI metadata for every key |
 | Cross-key rules | `SettingCompositeValidator : IServiceSettingCompositeValidator` |
 | Integer Number semantics | `IntegerSettingConstraint : IServiceSettingValueConstraint` |
 | Store (single aggregate per service) | `EfCoreServiceSettingStore<IdentityDbContext>` over `IDbContextFactory<IdentityDbContext>` |
@@ -85,7 +85,7 @@ second rule set:
 
 - `SettingCandidateValidation` (entry: `SharedSettingComposition.ValidateCompleteCandidate`) is
   the pre-validation used by first-run setup, the legacy import, and the test installation
-  fixtures. It checks that the complete legacy-keyed candidate carries every one of the 45
+  fixtures. It checks that the complete legacy-keyed candidate carries every one of the 46
   definition-table keys — completeness precedes defaults, so a missing key is never silently filled in by the
   registry — and that every Number value is integer text (`IntegerSettingConstraint.IsIntegerText`,
   the legacy `NumberStyles.Integer` form), then maps through `SharedSettingKeys` onto the shared

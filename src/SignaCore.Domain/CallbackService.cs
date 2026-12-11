@@ -18,21 +18,22 @@ public class CallbackService : ICallbackService
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<CallbackService> _logger;
     private readonly CallbackUrlValidator _urlValidator;
+    private readonly CallbackClaimPolicy _claimPolicy;
     private const int TimeoutSeconds = IdentityConstants.CallbackTimeoutSeconds;
-
-    private static readonly HashSet<string> AllowedCustomClaimTypes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "department", "class_name", "grade", "subject", "school", "organization", "title"
-    };
 
     private const int MaxClaimsPerType = 50;
     private const int MaxClaimValueLength = 256;
 
-    public CallbackService(IHttpClientFactory httpClientFactory, ILogger<CallbackService> logger, CallbackUrlValidator urlValidator)
+    public CallbackService(
+        IHttpClientFactory httpClientFactory,
+        ILogger<CallbackService> logger,
+        CallbackUrlValidator urlValidator,
+        CallbackClaimPolicy? claimPolicy = null)
     {
         _httpClientFactory = httpClientFactory;
         _logger = logger;
         _urlValidator = urlValidator;
+        _claimPolicy = claimPolicy ?? CallbackClaimPolicy.Default;
     }
 
     public async Task<List<Claim>> FetchExternalClaimsAsync(
@@ -113,7 +114,9 @@ public class CallbackService : ICallbackService
             {
                 foreach (var kvp in result.CustomClaims)
                 {
-                    if (!AllowedCustomClaimTypes.Contains(kvp.Key))
+                    // One read for both rules: the name is not one SignaCore writes itself, and
+                    // the deployment admits it. Neither is relaxed by listing the name.
+                    if (!_claimPolicy.IsAdmittedCustomClaimType(kvp.Key))
                     {
                         _logger.LogWarning("Callback returned disallowed claim type: {ClaimType}, skipping", kvp.Key);
                         continue;

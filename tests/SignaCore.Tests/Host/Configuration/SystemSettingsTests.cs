@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using ServiceMantle.Configuration;
+using SignaCore.Domain;
 using SignaCore.Host.Configuration;
 using Xunit;
 
@@ -261,6 +262,59 @@ public class SettingCandidateValidationTests
         Assert.Contains(errors, error =>
             error.Key == "reverse_proxy.known_proxies" &&
             error.ErrorCode == SettingCompositeValidator.RuntimeInvalidCode);
+    }
+
+    /// <summary>
+    /// The additional callback claim names pass the complete-candidate entry on the same terms as
+    /// the registry: a usable name is accepted, and a claim SignaCore writes itself is refused with
+    /// the closed code before any save entry point can store it.
+    /// </summary>
+    [Theory]
+    [InlineData("""["tenant_id"]""", true)]
+    [InlineData("""["tenant_id","org.team"]""", true)]
+    [InlineData("""["sub"]""", false)]
+    [InlineData("""["ROLE"]""", false)]
+    public void Validate_AcceptsAUsableCallbackClaimNameAndRefusesAReservedOne(string value, bool accepted)
+    {
+        var values = CompleteSnapshot();
+        values[SystemSettingKeys.CallbackAdditionalCustomClaims] = value;
+
+        var errors = SharedSettingComposition.ValidateCompleteCandidate(values);
+
+        var error = errors.SingleOrDefault(item =>
+            item.Key == "callback.additional_custom_claims" &&
+            item.ErrorCode == ServiceSettingDefinitions.CallbackCustomClaimInvalidErrorCode);
+        Assert.Equal(accepted, error is null);
+    }
+
+    [Fact]
+    public void Validate_KeepsTheCallbackClaimNameListInsideItsCapAndLengthBound()
+    {
+        const string key = "callback.additional_custom_claims";
+        var cap = CallbackAdditionalCustomClaimsSettingConstraint.MaxEntries;
+        string List(int count) =>
+            "[" + string.Join(",", Enumerable.Range(0, count).Select(index => $"\"claim_{index}\"")) + "]";
+
+        var values = CompleteSnapshot();
+        values[SystemSettingKeys.CallbackAdditionalCustomClaims] = List(cap);
+        Assert.DoesNotContain(SharedSettingComposition.ValidateCompleteCandidate(values),
+            error => error.Key == key);
+
+        values[SystemSettingKeys.CallbackAdditionalCustomClaims] = List(cap + 1);
+        Assert.Contains(SharedSettingComposition.ValidateCompleteCandidate(values),
+            error => error.Key == key &&
+                error.ErrorCode == ServiceSettingDefinitions.CallbackCustomClaimInvalidErrorCode);
+
+        values[SystemSettingKeys.CallbackAdditionalCustomClaims] =
+            $"[\"{new string('a', CallbackClaimPolicy.MaxClaimTypeLength)}\"]";
+        Assert.DoesNotContain(SharedSettingComposition.ValidateCompleteCandidate(values),
+            error => error.Key == key);
+
+        values[SystemSettingKeys.CallbackAdditionalCustomClaims] =
+            $"[\"{new string('a', CallbackClaimPolicy.MaxClaimTypeLength + 1)}\"]";
+        Assert.Contains(SharedSettingComposition.ValidateCompleteCandidate(values),
+            error => error.Key == key &&
+                error.ErrorCode == ServiceSettingDefinitions.CallbackCustomClaimInvalidErrorCode);
     }
 
     private static Dictionary<string, string> CompleteSnapshot()
