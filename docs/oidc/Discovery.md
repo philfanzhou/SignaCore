@@ -17,7 +17,8 @@ authorization-code client using S256 and a form `client_id`. The revoke endpoint
 `offline_access` Code family and the current explicit bounded policy; `none` alone grants nothing.
 The metadata does not enable Public revoke or other Public grants. Exact registered Public Origin
 CORS for Code-token, refresh-token, and UserInfo responses is a separate host policy, not inferred
-from this metadata.
+from this metadata. Both Discovery routes are themselves readable by every Origin registered to an
+active Public application; see [Public Origin CORS](./TokenEndpoint.md#public-origin-cors).
 Since [ADR 0010](../adr/0010-standards-conformant-oidc-and-generic-client-integration.md) stage 1,
 it publishes the standard `end_session_endpoint` (`GET /oauth2/session/end`) alongside the
 prepared logout; see [Logout](./Logout.md).

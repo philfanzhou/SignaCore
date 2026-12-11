@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SignaCore.Database;
+using SignaCore.Host;
 using SignaCore.Host.Security;
 using Xunit;
 using static SignaCore.Tests.Integration.OAuthLoginTestSupport;
@@ -637,6 +638,93 @@ public sealed class PublicCodeFlowTests(IdentityServerFixture fixture) : IClassF
         Assert.Equal(HttpStatusCode.Unauthorized, inactive.StatusCode);
         Assert.Equal("invalid_client", await ErrorCodeAsync(inactive, token));
         AssertNotReadable(inactive);
+    }
+
+    [Fact]
+    public async Task DiscoveryDocuments_AreReadableOnlyByRegisteredPublicOrigins()
+    {
+        const string origin = "https://discovery.example.test";
+        string[] documents =
+        [
+            WellKnownEndpoints.OpenidConfiguration,
+            WellKnownEndpoints.OauthAuthorizationServer
+        ];
+        var token = TestContext.Current.CancellationToken;
+        using var admin = await fixture.CreateAdminHttpClientAsync();
+        var route = $"/api/admin/apps/{await CreatePublicAppAsync(admin, origin, token)}";
+        using var browser = fixture.CreateNonRedirectingHttpClient(handleCookies: false);
+
+        foreach (var document in documents)
+        {
+            using var plain = await browser.GetAsync(document, token);
+            Assert.Equal(HttpStatusCode.OK, plain.StatusCode);
+            Assert.False(plain.Headers.Contains("Access-Control-Allow-Origin"));
+            var body = await plain.Content.ReadAsStringAsync(token);
+
+            // The registered Origin reads the same document; any other Origin reads nothing extra.
+            using (var request = new HttpRequestMessage(HttpMethod.Get, document))
+            {
+                request.Headers.TryAddWithoutValidation("Origin", origin);
+                using var readable = await browser.SendAsync(request, token);
+                Assert.Equal(HttpStatusCode.OK, readable.StatusCode);
+                Assert.Equal(origin, Assert.Single(readable.Headers.GetValues("Access-Control-Allow-Origin")));
+                Assert.Contains("Origin", readable.Headers.Vary);
+                Assert.False(readable.Headers.Contains("Access-Control-Allow-Credentials"));
+                Assert.False(readable.Headers.Contains("Access-Control-Max-Age"));
+                Assert.Equal(body, await readable.Content.ReadAsStringAsync(token));
+            }
+
+            using (var request = new HttpRequestMessage(HttpMethod.Get, document))
+            {
+                request.Headers.TryAddWithoutValidation("Origin", "https://unregistered.example.test");
+                using var unreadable = await browser.SendAsync(request, token);
+                Assert.Equal(HttpStatusCode.OK, unreadable.StatusCode);
+                Assert.False(unreadable.Headers.Contains("Access-Control-Allow-Origin"));
+                Assert.Equal(body, await unreadable.Content.ReadAsStringAsync(token));
+            }
+        }
+
+        // A preflight binds no application. GET with no listed header, or with Accept, is admitted
+        // for the registered Origin only.
+        foreach (var (listed, admitted) in new[] { (null, true), ("Accept", true), ("X-Probe", false) })
+        {
+            using var preflight = new HttpRequestMessage(HttpMethod.Options, WellKnownEndpoints.OpenidConfiguration);
+            preflight.Headers.TryAddWithoutValidation("Origin", origin);
+            preflight.Headers.TryAddWithoutValidation("Access-Control-Request-Method", "GET");
+            if (listed is not null)
+            {
+                preflight.Headers.TryAddWithoutValidation("Access-Control-Request-Headers", listed);
+            }
+
+            using var answer = await browser.SendAsync(preflight, token);
+            Assert.Equal(HttpStatusCode.NoContent, answer.StatusCode);
+            Assert.Equal(admitted, answer.Headers.Contains("Access-Control-Allow-Origin"));
+            Assert.False(answer.Headers.Contains("Access-Control-Allow-Credentials"));
+        }
+
+        using (var stranger = new HttpRequestMessage(HttpMethod.Options, WellKnownEndpoints.OpenidConfiguration))
+        {
+            stranger.Headers.TryAddWithoutValidation("Origin", "https://unregistered.example.test");
+            stranger.Headers.TryAddWithoutValidation("Access-Control-Request-Method", "GET");
+            using var answer = await browser.SendAsync(stranger, token);
+            Assert.Equal(HttpStatusCode.NoContent, answer.StatusCode);
+            Assert.False(answer.Headers.Contains("Access-Control-Allow-Origin"));
+        }
+
+        // Deactivating the application retires the read permission of the Origin it registered.
+        using (var deactivated = await admin.PutAsJsonAsync(route + "/callback",
+                   new { callbackUrl = (string?)null, ttlSeconds = 0, isActive = false }, token))
+        {
+            Assert.Equal(HttpStatusCode.OK, deactivated.StatusCode);
+        }
+
+        using (var request = new HttpRequestMessage(HttpMethod.Get, WellKnownEndpoints.OpenidConfiguration))
+        {
+            request.Headers.TryAddWithoutValidation("Origin", origin);
+            using var retired = await browser.SendAsync(request, token);
+            Assert.Equal(HttpStatusCode.OK, retired.StatusCode);
+            Assert.False(retired.Headers.Contains("Access-Control-Allow-Origin"));
+        }
     }
 
     private static void AssertReadableBy(HttpResponseMessage response, string origin)

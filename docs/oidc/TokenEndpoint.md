@@ -20,8 +20,9 @@ expiry.
 
 ## Public Origin CORS
 
-The host excludes all `/oauth2` paths from AdminWeb CORS. A token preflight admits only `POST`
-with `Content-Type` from the current union of active Public application Origins. It cannot bind
+The host excludes all `/oauth2` paths and both Discovery documents from AdminWeb CORS. A token
+preflight admits only `POST` with `Content-Type` from the current union of active Public
+application Origins. It cannot bind
 an application because a preflight has no token form. An actual response to a single
 `grant_type=authorization_code` or `grant_type=refresh_token` request carries the exact Origin
 only when the bounded form parsed, client authentication has selected an active Public
@@ -35,6 +36,15 @@ and the preflight method and headers. Authorization, revoke, and logout do not g
 CORS limits browser response access, not token issuance, rotation, or non-browser callers; a
 rejected Origin does not roll back a committed rotation. Clients must still use PKCE and avoid
 cookies.
+
+Both Discovery documents (`/.well-known/openid-configuration` and
+`/.well-known/oauth-authorization-server`) are readable by every Origin registered to at least one
+active Public application. They bind to no application and are identical for every caller, and a
+browser client has to read them before it holds a code or a token to learn the endpoints its Origin
+may call. A Discovery preflight admits only `GET` with no requested header, or with `Accept`. The
+document body is the same with and without an `Origin` header; every response carries
+`Vary: Origin`, because the permit depends on it. The JWKS routes are not part of this
+permit and stay under AdminWeb CORS.
 
 ## Request boundary
 

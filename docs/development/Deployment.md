@@ -333,8 +333,10 @@ schema and refresh-token digest format are unchanged.
 Administrators register exact Origins on active Public applications through the authenticated
 management API. `POST /oauth2/token` and `GET /oauth2/userinfo` admit only the matching
 application's registered Origin on actual responses. Preflights check the active Public Origin
-union and the endpoint's exact method and header. The AdminWeb allow list does not apply to
-`/oauth2`; no Public Origin permits authorization, revoke, or logout. A token response is
+union and the endpoint's exact method and header. Both Discovery documents are readable by every
+registered Public Origin, because a browser client has to read them before it holds a code or a
+token; the JWKS routes are not. The AdminWeb allow list does not apply to `/oauth2` or to the
+Discovery documents; no Public Origin permits authorization, revoke, or logout. A token response is
 readable for Code redemption and refresh rotation alike, and only after client authentication has
 selected that application. Keep browser
 credentials out of cookies and use HTTPS, PKCE, and a suitable script isolation policy.

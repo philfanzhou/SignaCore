@@ -93,7 +93,8 @@ or `AdminWeb:AllowedOrigins`.
 
 A registered Origin lets browsers read the bound application's `/oauth2/token` Code and refresh
 responses and `/oauth2/userinfo` responses, and admits it to those endpoints' preflights; see
-[Public Origin CORS](../../../oidc/TokenEndpoint.md#public-origin-cors). It never enables CORS on
+[Public Origin CORS](../../../oidc/TokenEndpoint.md#public-origin-cors). It also lets it read both
+Discovery documents, which bind to no application. It never enables CORS on
 authorize, revoke, or logout.
 Older binaries ignore the new table; rolling back its migration deletes all registered Origins,
 so export them before a Down migration.
