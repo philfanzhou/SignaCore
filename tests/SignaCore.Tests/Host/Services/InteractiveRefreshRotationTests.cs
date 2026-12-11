@@ -18,6 +18,7 @@ using SignaCore.Host;
 using SignaCore.Tests.TestSupport;
 using System.Globalization;
 using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using Xunit;
 
@@ -657,6 +658,178 @@ public sealed class InteractiveRefreshRotationTests
             Times.Once);
     }
 
+    // ---- The claims callback enrichment ----
+
+    private const string CallbackUrl = "https://claims.example.test/permissions";
+
+    [Fact]
+    public async Task RotateAsync_CarriesTheCallbackClaimsIntoTheRefreshedAccessToken()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var seed = await RegisterCallbackAsync(harness);
+        var root = await InsertInteractiveMemberAsync(harness, seed, consumedAt: null);
+        var callback = new Mock<ICallbackService>(MockBehavior.Strict);
+        callback
+            .Setup(claims => claims.FetchExternalClaimsAsync(
+                CallbackUrl, seed.AccountId.ToString(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new Claim("department", "fulfilment"),
+                // PS-13 still drops a reserved type, whichever route it takes toward the token.
+                new Claim(IdentityConstants.ClaimSubject, Guid.Empty.ToString())
+            ]);
+        var service = harness.BuildService(callbackService: callback.Object);
+
+        var dispatch = await service.RotateAsync(
+            seed.Application,
+            CreateForm(root.Plaintext),
+            clientCredentialMixPresent: false,
+            clientIp: null,
+            CorrelationId,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(dispatch.Outcome!.IsSuccess);
+        var accessToken = new JwtSecurityTokenHandler().ReadJwtToken(dispatch.Outcome.AccessToken);
+        Assert.Equal("fulfilment", accessToken.Claims.Single(claim => claim.Type == "department").Value);
+        Assert.Equal(seed.AccountId.ToString(),
+            accessToken.Claims.Single(claim => claim.Type == IdentityConstants.ClaimSubject).Value);
+        // The ID token keeps its own closed claim policy.
+        var idToken = new JwtSecurityTokenHandler().ReadJwtToken(dispatch.Outcome.IdToken);
+        Assert.DoesNotContain(idToken.Claims, claim => claim.Type == "department");
+        callback.Verify(
+            claims => claims.FetchExternalClaimsAsync(
+                CallbackUrl, seed.AccountId.ToString(), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Theory]
+    [InlineData("no-url")]
+    [InlineData("no-service")]
+    public async Task RotateAsync_WithoutACallbackToAsk_IssuesTheClosedClaimSet(string missing)
+    {
+        await using var harness = await CreateHarnessAsync();
+        var seed = missing == "no-url"
+            ? await SeedAsync(harness.Context)
+            : await RegisterCallbackAsync(harness);
+        var root = await InsertInteractiveMemberAsync(harness, seed, consumedAt: null);
+        // A strict mock throws the moment it is asked.
+        var callback = new Mock<ICallbackService>(MockBehavior.Strict);
+        var service = missing == "no-service"
+            ? harness.BuildService()
+            : harness.BuildService(callbackService: callback.Object);
+
+        var dispatch = await service.RotateAsync(
+            seed.Application,
+            CreateForm(root.Plaintext),
+            clientCredentialMixPresent: false,
+            clientIp: null,
+            CorrelationId,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(dispatch.Outcome!.IsSuccess);
+        var accessToken = new JwtSecurityTokenHandler().ReadJwtToken(dispatch.Outcome.AccessToken);
+        Assert.DoesNotContain(accessToken.Claims, claim => claim.Type == "department");
+    }
+
+    [Fact]
+    public async Task RotateAsync_FailingCallback_KeepsTheBasicClaimsAndStillRotates()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var seed = await RegisterCallbackAsync(harness);
+        var root = await InsertInteractiveMemberAsync(harness, seed, consumedAt: null);
+        var callback = new Mock<ICallbackService>(MockBehavior.Strict);
+        callback
+            .Setup(claims => claims.FetchExternalClaimsAsync(
+                CallbackUrl, seed.AccountId.ToString(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("The application's claims endpoint is down."));
+        var service = harness.BuildService(callbackService: callback.Object);
+
+        var dispatch = await service.RotateAsync(
+            seed.Application,
+            CreateForm(root.Plaintext),
+            clientCredentialMixPresent: false,
+            clientIp: null,
+            CorrelationId,
+            TestContext.Current.CancellationToken);
+
+        // The failure costs the enrichment, never the rotation: the root is consumed and the
+        // child carries the same closed claim set as before.
+        Assert.True(dispatch.Outcome!.IsSuccess);
+        var accessToken = new JwtSecurityTokenHandler().ReadJwtToken(dispatch.Outcome.AccessToken);
+        Assert.Equal(seed.AccountId.ToString(),
+            accessToken.Claims.Single(claim => claim.Type == IdentityConstants.ClaimSubject).Value);
+        Assert.Equal(CanonicalScope, accessToken.Claims.Single(claim => claim.Type == "scope").Value);
+        Assert.DoesNotContain(accessToken.Claims, claim => claim.Type == "department");
+        Assert.NotNull((await GetMemberAsync(harness, root.Id)).ConsumedAt);
+    }
+
+    [Fact]
+    public async Task RotateAsync_CancelledWhileAskingTheCallback_ConsumesNothing()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var seed = await RegisterCallbackAsync(harness);
+        var root = await InsertInteractiveMemberAsync(harness, seed, consumedAt: null);
+        using var caller = new CancellationTokenSource();
+        var callback = new Mock<ICallbackService>(MockBehavior.Strict);
+        callback
+            .Setup(claims => claims.FetchExternalClaimsAsync(
+                CallbackUrl, seed.AccountId.ToString(), It.IsAny<CancellationToken>()))
+            .Returns<string, string, CancellationToken>(async (_, _, _) =>
+            {
+                await caller.CancelAsync();
+                throw new OperationCanceledException(caller.Token);
+            });
+        var service = harness.BuildService(callbackService: callback.Object);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.RotateAsync(
+            seed.Application,
+            CreateForm(root.Plaintext),
+            clientCredentialMixPresent: false, clientIp: null, null, caller.Token));
+
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var rootRow = await GetMemberAsync(harness, root.Id);
+        Assert.Null(rootRow.ConsumedAt);
+        Assert.False(rootRow.IsRevoked);
+        Assert.Single(await harness.Context.RefreshTokens.AsNoTracking().ToListAsync(cancellationToken));
+        Assert.Empty(await SharedAuditTable.ReadAsync(harness.Context, cancellationToken));
+    }
+
+    [Fact]
+    public async Task RotateAsync_ReplayedMember_DisposesTheReuseWithoutAskingTheCallback()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var seed = await RegisterCallbackAsync(harness);
+        var root = await InsertInteractiveMemberAsync(harness, seed, consumedAt: DateTimeOffset.UtcNow);
+        var callback = new Mock<ICallbackService>(MockBehavior.Strict);
+        var service = harness.BuildService(callbackService: callback.Object);
+
+        var dispatch = await service.RotateAsync(
+            seed.Application,
+            CreateForm(root.Plaintext),
+            clientCredentialMixPresent: false,
+            clientIp: null,
+            CorrelationId,
+            TestContext.Current.CancellationToken);
+
+        // EV-31: a replay issues no token, so it has no claims to resolve.
+        Assert.True(dispatch.Handled);
+        Assert.False(dispatch.Outcome!.IsSuccess);
+        Assert.Equal("replay", dispatch.Outcome.FailureReason);
+        callback.Verify(
+            claims => claims.FetchExternalClaimsAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    private static async Task<Seed> RegisterCallbackAsync(RotationHarness harness)
+    {
+        var seed = await SeedAsync(harness.Context);
+        seed.Application.CallbackUrl = CallbackUrl;
+        harness.Context.AppRegistrations.Update(seed.Application);
+        await harness.Context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        return seed;
+    }
+
     private static void AssertInvalidGrantWithoutReuse(InteractiveRefreshDispatch dispatch)
     {
         Assert.True(dispatch.Handled);
@@ -705,7 +878,8 @@ public sealed class InteractiveRefreshRotationTests
 
         public InteractiveRefreshRotation BuildService(
             IRefreshTokenRepository? repositoryOverride = null,
-            IAppRegistrationRepository? applicationsOverride = null)
+            IAppRegistrationRepository? applicationsOverride = null,
+            ICallbackService? callbackService = null)
         {
             var unitOfWork = new EfCoreUnitOfWork(Context);
             var refreshTokens = repositoryOverride ?? new RefreshTokenRepository(Context);
@@ -727,7 +901,8 @@ public sealed class InteractiveRefreshRotationTests
                 Context,
                 new AdminIdentityOptions(),
                 new SmsAdmissionService(Context),
-                NullLogger<InteractiveRefreshRotation>.Instance);
+                NullLogger<InteractiveRefreshRotation>.Instance,
+                callbackService);
         }
 
         public async ValueTask DisposeAsync()
