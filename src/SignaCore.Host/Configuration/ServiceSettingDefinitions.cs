@@ -81,8 +81,10 @@ internal sealed record ProductSettingDefinition(
 /// updates. Number keys keep the legacy integer semantics through
 /// <see cref="IntegerSettingConstraint"/> and the legacy ranges through
 /// <see cref="NumberRangeSettingConstraint"/>; the JSON keys with a fixed root kind use
-/// <see cref="JsonRootKindSettingConstraint"/>, the SMS bypass allow-list additionally validates
-/// each entry through <see cref="SmsBypassPhonesSettingConstraint"/>, and the Consul health scheme
+/// <see cref="JsonRootKindSettingConstraint"/>, the SMS bypass allow-list and the additional
+/// callback claim names additionally validate each entry through
+/// <see cref="SmsBypassPhonesSettingConstraint"/> and
+/// <see cref="CallbackAdditionalCustomClaimsSettingConstraint"/>, and the Consul health scheme
 /// is pinned to its two literals through <see cref="HealthSchemeSettingConstraint"/>. Cross-key rules stay in
 /// <see cref="SettingCompositeValidator"/>.
 /// </para>
@@ -104,6 +106,13 @@ internal sealed class ServiceSettingDefinitions : IServiceSettingDefinitionProvi
     /// names only the key and the rule, never the submitted value.
     /// </summary>
     internal const string SmsBypassPhoneInvalidErrorCode = "signacore.setting.bypass_phone_invalid";
+
+    /// <summary>
+    /// The closed code for an additional callback claim name that is not a string of the admitted
+    /// shape or that SignaCore writes itself, and for a list past its entry cap; like every
+    /// settings error code it names only the key and the rule, never the submitted value.
+    /// </summary>
+    internal const string CallbackCustomClaimInvalidErrorCode = "signacore.setting.custom_claim_invalid";
 
     private static readonly IReadOnlyList<ProductSettingDefinition> DefinitionTable =
     [
@@ -135,6 +144,9 @@ internal sealed class ServiceSettingDefinitions : IServiceSettingDefinitionProvi
         new("callback.allowed_domains", ServiceSettingValueType.Json, IsSensitive: false, LegacyDefault: "[]"),
         new("callback.allow_private_addresses", ServiceSettingValueType.Boolean, IsSensitive: false, LegacyDefault: "false"),
         new("callback.require_https", ServiceSettingValueType.Boolean, IsSensitive: false, LegacyDefault: "false"),
+        // Optional and empty by default, so an aggregate written before this key existed keeps the
+        // built-in claim names and needs no migration.
+        new("callback.additional_custom_claims", ServiceSettingValueType.Json, IsSensitive: false, LegacyDefault: "[]"),
 
         new("reverse_proxy.known_proxies", ServiceSettingValueType.Json, IsSensitive: false, LegacyDefault: "[]"),
 
@@ -260,6 +272,7 @@ internal sealed class ServiceSettingDefinitions : IServiceSettingDefinitionProvi
         {
             ["admin_web.allowed_origins"] = JsonValueKind.Array,
             ["callback.allowed_domains"] = JsonValueKind.Array,
+            ["callback.additional_custom_claims"] = JsonValueKind.Array,
             ["sms.bypass_phones"] = JsonValueKind.Array,
             ["reverse_proxy.known_proxies"] = JsonValueKind.Array,
             ["ldap.directories"] = JsonValueKind.Array,
@@ -284,6 +297,10 @@ internal sealed class ServiceSettingDefinitions : IServiceSettingDefinitionProvi
             if (definition.Key == SmsBypassPhonesSettingConstraint.SettingKey)
             {
                 yield return new SmsBypassPhonesSettingConstraint();
+            }
+            else if (definition.Key == CallbackAdditionalCustomClaimsSettingConstraint.SettingKey)
+            {
+                yield return new CallbackAdditionalCustomClaimsSettingConstraint();
             }
         }
         else if (definition.Key == HealthSchemeSettingConstraint.SettingKey)

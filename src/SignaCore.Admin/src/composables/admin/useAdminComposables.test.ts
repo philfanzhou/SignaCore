@@ -988,6 +988,16 @@ describe('admin security and runtime settings', () => {
       { key: 'sms.bypass_phones', errorCode: 'signacore.setting.unmapped_code' }),
     ).toContain('The value was rejected by a fixed settings rule.')
   })
+
+  it('maps the additional callback claim name rejection code', () => {
+    const state = useAdminSettings()
+
+    const description = state.validationErrorDescription(
+      { key: 'callback.additional_custom_claims', errorCode: 'signacore.setting.custom_claim_invalid' },
+    )
+    expect(description).toContain('callback.additional_custom_claims')
+    expect(description).toContain('must not be a claim SignaCore writes itself')
+  })
 })
 
 describe('interactive OIDC client configuration', () => {

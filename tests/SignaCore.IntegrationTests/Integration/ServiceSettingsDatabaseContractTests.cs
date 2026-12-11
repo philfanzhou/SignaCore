@@ -235,6 +235,57 @@ public sealed class ServiceSettingsDatabaseContractTests
     }
 
     /// <summary>
+    /// An additional callback claim name that SignaCore writes itself is a plain validation
+    /// failure: nothing is stored and nothing is audited, like every other rejection.
+    /// </summary>
+    [Fact]
+    public async Task CallbackClaimNameSignaCoreWritesItself_IsAValidationFailureWithZeroChanges()
+    {
+        var options = await CreateMigratedSqliteAsync();
+        var changes = SeedChanges();
+        changes["callback.additional_custom_claims"] = """["tenant_id","sub"]""";
+
+        var result = await UpdateAsync(options, 0, changes);
+
+        Assert.Equal(ServiceSettingUpdateStatus.ValidationFailed, result.Status);
+        await AssertZeroChangesAndZeroAuditsAsync(options);
+    }
+
+    /// <summary>
+    /// A usable list is applied and stored as given. The stored values join the validation
+    /// candidate of every later update, so the stored list has to satisfy the entry rule there as
+    /// well; otherwise a deployment that listed a name could never change a setting again.
+    /// </summary>
+    [Fact]
+    public async Task UsableCallbackClaimNames_AreStoredAndKeepLaterUpdatesValid()
+    {
+        var options = await CreateMigratedSqliteAsync();
+        var changes = SeedChanges();
+        changes["callback.additional_custom_claims"] = """["tenant_id","org.team"]""";
+
+        var applied = await UpdateAsync(options, 0, changes);
+
+        Assert.Equal(ServiceSettingUpdateStatus.Applied, applied.Status);
+        await using (var verify = new IdentityDbContext(options))
+        {
+            var row = await verify.Database.SqlQuery<string>($"""
+                    SELECT values_json AS "Value" FROM service_settings WHERE service_id = 'signacore'
+                    """).SingleAsync(TestContext.Current.CancellationToken);
+            using var document = JsonDocument.Parse(row);
+            Assert.Equal(
+                """["tenant_id","org.team"]""",
+                document.RootElement.GetProperty("callback.additional_custom_claims").GetString());
+        }
+
+        var later = await UpdateAsync(options, 1, new Dictionary<string, string?>
+        {
+            ["jwt.token_expiration_hours"] = "4"
+        });
+
+        Assert.Equal(ServiceSettingUpdateStatus.Applied, later.Status);
+    }
+
+    /// <summary>
     /// An invalid bypass list stored before the entry rule existed keeps failing every update
     /// after the upgrade (#580): the shared update service merges all stored values into the
     /// validation candidate, so even an update that does not submit the key is rejected with the

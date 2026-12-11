@@ -32,6 +32,7 @@ public sealed partial class SharedSettingDefinitionMappingTests
         { "Callback:AllowedDomains", "callback.allowed_domains" },
         { "Callback:AllowPrivateAddresses", "callback.allow_private_addresses" },
         { "Callback:RequireHttps", "callback.require_https" },
+        { "Callback:AdditionalCustomClaims", "callback.additional_custom_claims" },
         { "ReverseProxy:KnownProxies", "reverse_proxy.known_proxies" },
         // ---- SMS ----
         { "Sms:OtpTtlSeconds", "sms.otp_ttl_seconds" },
@@ -95,6 +96,7 @@ public sealed partial class SharedSettingDefinitionMappingTests
         { "callback.allowed_domains", "Json", false, false, null },
         { "callback.allow_private_addresses", "Boolean", false, true, "false" },
         { "callback.require_https", "Boolean", false, true, "false" },
+        { "callback.additional_custom_claims", "Json", false, false, null },
         { "reverse_proxy.known_proxies", "Json", false, false, null },
         // ---- SMS ----
         { "sms.otp_ttl_seconds", "Number", false, true, "300" },
@@ -222,6 +224,7 @@ public sealed partial class SharedSettingDefinitionMappingTests
     [InlineData("consul.discovery.ip_address", "")]
     [InlineData("admin_web.allowed_origins", "[]")]
     [InlineData("callback.allowed_domains", "[]")]
+    [InlineData("callback.additional_custom_claims", "[]")]
     [InlineData("reverse_proxy.known_proxies", "[]")]
     [InlineData("sms.bypass_phones", "[]")]
     public void EmptyLegacyDefaults_AreNotMigratedAndStayOptional(string normalizedKey, string legacyDefault)
@@ -280,6 +283,7 @@ public sealed partial class SharedSettingDefinitionMappingTests
     [Theory]
     [InlineData("admin_web.allowed_origins", JsonValueKind.Array)]
     [InlineData("callback.allowed_domains", JsonValueKind.Array)]
+    [InlineData("callback.additional_custom_claims", JsonValueKind.Array)]
     [InlineData("sms.bypass_phones", JsonValueKind.Array)]
     [InlineData("reverse_proxy.known_proxies", JsonValueKind.Array)]
     [InlineData("ldap.directories", JsonValueKind.Array)]
@@ -307,6 +311,82 @@ public sealed partial class SharedSettingDefinitionMappingTests
         Assert.Equal(ServiceSettingDefinitions.SmsBypassPhoneInvalidErrorCode, constraint.ErrorCode);
         Assert.Equal("signacore.setting.bypass_phone_invalid", constraint.ErrorCode);
         Assert.Equal(100, SmsBypassPhonesSettingConstraint.MaxEntries);
+    }
+
+    /// <summary>
+    /// The additional callback claim names carry a per-entry rule on top of the array root-kind
+    /// constraint: the pinned code is the fixed closed rejection, and the pinned cap matches the
+    /// per-type claim cap of the callback response.
+    /// </summary>
+    [Fact]
+    public void CallbackAdditionalCustomClaims_HasTheEntryValidationConstraintPinned()
+    {
+        var constraint = SharedDefinitions[CallbackAdditionalCustomClaimsSettingConstraint.SettingKey].Constraints
+            .OfType<CallbackAdditionalCustomClaimsSettingConstraint>()
+            .Single();
+        Assert.Equal(ServiceSettingValueType.Json, constraint.ValueType);
+        Assert.Equal(ServiceSettingDefinitions.CallbackCustomClaimInvalidErrorCode, constraint.ErrorCode);
+        Assert.Equal("signacore.setting.custom_claim_invalid", constraint.ErrorCode);
+        Assert.Equal(50, CallbackAdditionalCustomClaimsSettingConstraint.MaxEntries);
+    }
+
+    /// <summary>
+    /// The per-entry rule decides in the registry, which is the path every save entry point shares:
+    /// a name a callback could not use anyway — one SignaCore writes itself, or not a string of
+    /// the admitted shape — never reaches the stored aggregate.
+    /// </summary>
+    [Theory]
+    [InlineData("""[]""", true)]
+    [InlineData("""["tenant_id"]""", true)]
+    [InlineData("""["tenant_id","org.team"]""", true)]
+    [InlineData("""["https://claims.example.com/tenant"]""", true)]
+    [InlineData("""["sub"]""", false)]
+    [InlineData("""["ROLE"]""", false)]
+    [InlineData("""["Permission"]""", false)]
+    [InlineData("""["sub","tenant_id"]""", false)]
+    [InlineData("""["tenant id"]""", false)]
+    [InlineData("""[""]""", false)]
+    [InlineData("""[42]""", false)]
+    [InlineData("""["tenant_id",42]""", false)]
+    public void CallbackAdditionalCustomClaims_ReachTheRegistryOnlyAsUsableNames(string candidate, bool accepted)
+    {
+        var values = CompleteRegistryValues();
+        values[CallbackAdditionalCustomClaimsSettingConstraint.SettingKey] = candidate;
+
+        var result = new ServiceSettingDefinitionRegistry(
+                SharedSettingComposition.CreateDefinitionProviders(),
+                [new SettingCompositeValidator(isDevelopment: false)])
+            .Validate(values);
+
+        var error = result.Errors.SingleOrDefault(item =>
+            item.Key == CallbackAdditionalCustomClaimsSettingConstraint.SettingKey &&
+            item.ErrorCode == ServiceSettingDefinitions.CallbackCustomClaimInvalidErrorCode);
+        Assert.Equal(accepted, error is null);
+    }
+
+    /// <summary>
+    /// Every definition that has to be present for the registry to pass a complete value set,
+    /// with the two setup-collected keys and the administrator filled in.
+    /// </summary>
+    private static Dictionary<string, string?> CompleteRegistryValues()
+    {
+        var values = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var (legacyKey, value) in ServiceSettingDefinitions.BuildLegacyDefaults())
+        {
+            var definition = ServiceSettingDefinitions.Find(
+                SharedSettingKeys.NormalizedByLegacyKey[legacyKey])!;
+            if ((definition.IsOptional && value.Length == 0) || definition.IsSensitive)
+            {
+                continue;
+            }
+
+            values[definition.Key] = value;
+        }
+
+        values["endpoints.public_base_url"] = "https://accounts.example.com";
+        values["jwt.issuer"] = "https://accounts.example.com";
+        values["admin.username"] = "root-admin";
+        return values;
     }
 
     /// <summary>

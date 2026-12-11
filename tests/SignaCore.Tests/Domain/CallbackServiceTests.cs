@@ -98,6 +98,58 @@ public class CallbackServiceTests
     }
 
     [Fact]
+    public async Task FetchExternalClaimsAsync_WithAnAdditionalClaimNameFromThePolicy_ReturnsIt()
+    {
+        var handler = new MockHttpMessageHandler(
+            "{\"customClaims\":{\"department\":\"Engineering\",\"tenant_id\":\"contoso\",\"tid\":\"other\"}}",
+            HttpStatusCode.OK);
+        var httpClient = new HttpClient(handler);
+        var factory = new TestHttpClientFactory(httpClient);
+        var service = new CallbackService(
+            factory, CreateLogger(), _validator, new CallbackClaimPolicy(["tenant_id"]));
+
+        var claims = await service.FetchExternalClaimsAsync("https://example.com/callback", "user123", TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, claims.Count);
+        Assert.Contains(claims, c => c.Type == "department" && c.Value == "Engineering");
+        Assert.Contains(claims, c => c.Type == "tenant_id" && c.Value == "contoso");
+    }
+
+    /// <summary>
+    /// A claim type SignaCore writes into a token itself is refused before the allow list is
+    /// consulted, so listing it cannot let a callback replace, remove, or duplicate a binding
+    /// claim. The interactive constructor drops these again; the direct credential grants have
+    /// only this refusal.
+    /// </summary>
+    [Theory]
+    [InlineData("sub")]
+    [InlineData("SUB")]
+    [InlineData("aud")]
+    [InlineData("iss")]
+    [InlineData("scope")]
+    [InlineData("client_id")]
+    [InlineData("sid")]
+    [InlineData("auth_method")]
+    [InlineData("name")]
+    [InlineData("role")]
+    [InlineData("Permission")]
+    public async Task FetchExternalClaimsAsync_RefusesAClaimTypeSignaCoreWritesItself_EvenWhenListed(string claimType)
+    {
+        var handler = new MockHttpMessageHandler(
+            $"{{\"customClaims\":{{\"{claimType}\":\"forged\",\"department\":\"Engineering\"}}}}",
+            HttpStatusCode.OK);
+        var httpClient = new HttpClient(handler);
+        var factory = new TestHttpClientFactory(httpClient);
+        var service = new CallbackService(
+            factory, CreateLogger(), _validator, new CallbackClaimPolicy([claimType]));
+
+        var claims = await service.FetchExternalClaimsAsync("https://example.com/callback", "user123", TestContext.Current.CancellationToken);
+
+        var admitted = Assert.Single(claims);
+        Assert.Equal("department", admitted.Type);
+    }
+
+    [Fact]
     public async Task FetchExternalClaimsAsync_WithTooManyRoles_TruncatesToMax()
     {
         // Produce more than 50 roles.
