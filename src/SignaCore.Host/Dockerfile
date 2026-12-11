@@ -38,13 +38,14 @@ RUN dotnet publish "src/SignaCore.Host/SignaCore.Host.csproj" -c $BUILD_CONFIGUR
 # Run with the non-root user provided by the official ASP.NET image.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 # Targeted upgrades of Ubuntu source packages the floating aspnet tag still ships vulnerable:
-# openssl/libssl3t64 clear CVE-2026-84782, and apt/libapt-pkg6.0t64 (2.8.4ubuntu0.1) clear
-# CVE-2026-109518 (apt hard-link reuse during package download). Only these packages are
-# upgraded; once the base image ships the fixed versions each step becomes a no-op, and the CI
-# Trivy gate stays as the independent guard against image regressions.
+# openssl/libssl3t64 clear CVE-2026-84782, apt/libapt-pkg6.0t64 (2.8.4ubuntu0.1) clear
+# CVE-2026-109518 (apt hard-link reuse during package download), and libc6/libc-bin
+# (2.39-0ubuntu8.13) clear CVE-2026-136270 (OUTPUT_CHARSET reaching AT_SECURE programs). Only
+# these packages are upgraded; once the base image ships the fixed versions each step becomes a
+# no-op, and the CI Trivy gate stays as the independent guard against image regressions.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends --only-upgrade \
-        openssl libssl3t64 apt libapt-pkg6.0t64 && \
+        openssl libssl3t64 apt libapt-pkg6.0t64 libc6 libc-bin && \
     rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 LABEL org.opencontainers.image.title="SignaCore" \

@@ -11,6 +11,9 @@
     <!-- ADR 0010 stage 4: the generic-path sample deliberately references nothing but the
          framework's own OpenID Connect handler — no SignaCore package of any kind. -->
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
+    <!-- Pins the vulnerable 10.0.2 transitive version resolved through the handler's
+         Microsoft.IdentityModel.Tokens; CVE-2026-128145. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
   </ItemGroup>
 
 </Project>

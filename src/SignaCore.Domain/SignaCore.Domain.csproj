@@ -12,6 +12,10 @@
     <PackageReference Include="System.DirectoryServices.Protocols" />
     <PackageReference Include="AlibabaCloud.SDK.Dysmsapi20170525" />
     <PackageReference Include="TencentCloudSDK.Sms" />
+    <!-- Pins the vulnerable 10.0.2 and 11.0.0 transitive versions resolved through
+         System.IdentityModel.Tokens.Jwt and Microsoft.Extensions.Hosting; CVE-2026-128145. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
+    <PackageReference Include="System.Text.Json" />
   </ItemGroup>
 
   <ItemGroup>
