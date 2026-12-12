@@ -59,6 +59,10 @@ that removes it.
   still revoke through `/oauth2/revoke`.
 - **Rollback:** revert the two production changes in `InteractiveRefreshRotation` and
   `AuthorizationCodeRedemption`. No data migration is involved.
+- **Retention:** a session row is retained while any interactive family member still references
+  it, so a time-expired session can now stay up to seven days instead of being removed one day
+  after its deadline. The existing cleanup predicate already enforces this; only the duration
+  changes.
 
 ## Alternatives considered
 
