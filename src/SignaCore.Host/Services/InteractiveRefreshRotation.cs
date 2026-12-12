@@ -112,9 +112,9 @@ public sealed class InteractiveRefreshRotationOutcome
 /// A correctly bound consumed member is reuse (<c>EV-31</c>): every live descendant of the
 /// presented member is revoked, one id-only <c>oidc.refresh.replayed</c> audit is committed, the
 /// identity session is <b>not</b> revoked, and the answer is the single generic
-/// <c>invalid_grant</c>. Session expiry, a missing session row, application max-age, a false SMS
-/// admission predicate of an <c>Sms</c> session (<c>EV-38</c>), and scope removal revoke the
-/// family atomically inside the rejecting transaction (<c>EV-32</c>); every
+/// <c>invalid_grant</c>. An explicitly revoked session, a missing session row, application
+/// max-age, a false SMS admission predicate of an <c>Sms</c> session (<c>EV-38</c>), and scope
+/// removal revoke the family atomically inside the rejecting transaction (<c>EV-32</c>); every
 /// other rejection — wrong client, corrupt marker or binding, an explicitly revoked or expired
 /// member, an inactive account or application — fails closed with the same generic
 /// <c>invalid_grant</c> and zero writes (<c>SC-18</c>). Legacy rows never enter this service
@@ -515,12 +515,17 @@ public sealed class InteractiveRefreshRotation(
                     operationToken);
             }
 
+            // An interactive family is an offline grant (EV-21), so only an explicit revocation
+            // ends it here. A session that merely reached its idle or absolute deadline is a time
+            // result, not a revocation (EV-04), and the family outlives it: refresh still never
+            // slides the session, and the application max-age, the family deadline, and every
+            // explicit revocation path keep bounding the family.
             var sessionState = IdentitySessionStore.Classify(lockedSession, now);
-            if (sessionState != IdentitySessionState.Active)
+            if (sessionState is IdentitySessionState.Revoked)
             {
                 return await CommitFamilyRevocationAsync(
                     lockedRoot.Id,
-                    RefreshFamilyRevocationReason.SessionExpired,
+                    RefreshFamilyRevocationReason.SessionRevoked,
                     transaction,
                     operationToken);
             }

@@ -72,8 +72,8 @@ interactive refresh family. A current active Public row must
 have an empty secret hash, code permission, and `PerApplication` audience. The code remains bound
 to that row, its exact redirect URI, and the S256 verifier. A Public code carrying `offline_access`
 creates one root and code-to-family link in the redemption transaction only while current policy
-still allows it. The root deadline is the earliest of seven days, the session's absolute expiry,
-and the original authentication time plus the application's maximum age. A code without that scope
+still allows it. The root deadline is the earliest of seven days and the original authentication
+time plus the application's maximum age. A code without that scope
 creates no root. Revoke continues to require a confidential client. A Public refresh presentation
 must contain exactly one each of `grant_type=refresh_token`, `client_id`, and `refresh_token`, with
 no Authorization header, `client_secret`, or additional form fields. The identifier selects the

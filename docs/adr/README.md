@@ -12,3 +12,4 @@
 | [0008](./0008-transport-security-is-a-deployment-decision.md) | Accepted | Remove all code-level HTTPS transport policies on both the host and the client package: http and https are equal inputs, structural URI rules and cookie-scheme derivation remain |
 | [0009](./0009-minimal-external-configuration.md) | Accepted | Keep the external configuration minimal (bootstrap file, first-install facts, listening port); per-instance variables only override, and external leftovers warn instead of failing startup |
 | [0010](./0010-standards-conformant-oidc-and-generic-client-integration.md) | Accepted | Support standard OIDC clients and retire the hosted-login client package |
+| [0011](./0011-offline-refresh-families-outlive-session-expiry.md) | Accepted | Let an offline refresh family outlive its identity session's idle and absolute expiry |

@@ -285,13 +285,15 @@ public sealed class SmsSessionApplicationOperationTests
 
     public enum CoincidentFailure
     {
-        SessionExpired,
+        SessionTimeExpired,
+        SessionRevoked,
         ApplicationMaxAge,
         ScopeRemoved
     }
 
     [Theory]
-    [InlineData(CoincidentFailure.SessionExpired, "SessionExpired")]
+    [InlineData(CoincidentFailure.SessionTimeExpired, "SmsAdmission")]
+    [InlineData(CoincidentFailure.SessionRevoked, "SessionRevoked")]
     [InlineData(CoincidentFailure.ApplicationMaxAge, "ApplicationMaxAge")]
     [InlineData(CoincidentFailure.ScopeRemoved, "SmsAdmission")]
     public async Task Refresh_WithCoincidentFailures_RecordsExactlyOneReasonInTheFixedOrder(
@@ -671,10 +673,16 @@ public sealed class SmsSessionApplicationOperationTests
             var ct = TestContext.Current.CancellationToken;
             switch (coincident)
             {
-                case CoincidentFailure.SessionExpired:
+                case CoincidentFailure.SessionTimeExpired:
                     var past = DateTimeOffset.UtcNow.AddMinutes(-1);
                     await Context.IdentitySessions.Where(row => row.Id == SessionId)
                         .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.IdleExpiresAt, past), ct);
+                    break;
+                case CoincidentFailure.SessionRevoked:
+                    await Context.IdentitySessions.Where(row => row.Id == SessionId)
+                        .ExecuteUpdateAsync(setters => setters
+                            .SetProperty(row => row.RevokedAt, DateTimeOffset.UtcNow)
+                            .SetProperty(row => row.RevocationReason, "administrative"), ct);
                     break;
                 case CoincidentFailure.ApplicationMaxAge:
                     await Context.AppRegistrations.Where(row => row.Id == AppARowId)
