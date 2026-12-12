@@ -291,7 +291,7 @@ public sealed class SmsSessionApplicationOperationTests
     }
 
     [Theory]
-    [InlineData(CoincidentFailure.SessionExpired, "SessionExpired")]
+    [InlineData(CoincidentFailure.SessionExpired, "SmsAdmission")]
     [InlineData(CoincidentFailure.ApplicationMaxAge, "ApplicationMaxAge")]
     [InlineData(CoincidentFailure.ScopeRemoved, "SmsAdmission")]
     public async Task Refresh_WithCoincidentFailures_RecordsExactlyOneReasonInTheFixedOrder(

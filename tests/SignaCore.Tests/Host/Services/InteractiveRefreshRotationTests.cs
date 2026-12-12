@@ -236,7 +236,7 @@ public sealed class InteractiveRefreshRotationTests
     }
 
     [Fact]
-    public async Task RotateAsync_WhenSessionIdleExpired_RevokesTheFamilyAndRejects()
+    public async Task RotateAsync_WhenSessionIdleExpired_StillRotatesTheFamily()
     {
         await using var harness = await CreateHarnessAsync();
         var seed = await SeedAsync(harness.Context);
@@ -251,8 +251,40 @@ public sealed class InteractiveRefreshRotationTests
             CreateForm(root.Plaintext),
             clientCredentialMixPresent: false, clientIp: null, null, TestContext.Current.CancellationToken);
 
-        AssertInvalidGrantWithoutReuse(dispatch);
-        Assert.True(await AllFamilyRevokedAsync(harness, root.Id));
+        Assert.True(dispatch.Handled);
+        Assert.True(dispatch.Outcome!.IsSuccess);
+        var rows = await harness.Context.RefreshTokens.AsNoTracking()
+            .Where(row => row.FamilyId == root.Id).ToListAsync(TestContext.Current.CancellationToken);
+        Assert.All(rows, row => Assert.False(row.IsRevoked));
+        Assert.Single(rows, row => row.ParentId == root.Id);
+        // EV-04: refresh never slides the session; the idle deadline stays in the past.
+        var session = await harness.Context.IdentitySessions.AsNoTracking()
+            .SingleAsync(row => row.Id == seed.SessionId, TestContext.Current.CancellationToken);
+        Assert.True(session.IdleExpiresAt < DateTimeOffset.UtcNow);
+    }
+
+    [Fact]
+    public async Task RotateAsync_WhenSessionReachedItsAbsoluteLimit_StillRotatesTheFamily()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var seed = await SeedAsync(harness.Context);
+        var root = await InsertInteractiveMemberAsync(harness, seed, consumedAt: null);
+        await ExecuteAsync(harness.Context, context => context.IdentitySessions
+            .Where(row => row.Id == seed.SessionId)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(row => row.AbsoluteExpiresAt, DateTimeOffset.UtcNow.AddMinutes(-1))));
+
+        var dispatch = await harness.Service.RotateAsync(
+            seed.Application,
+            CreateForm(root.Plaintext),
+            clientCredentialMixPresent: false, clientIp: null, null, TestContext.Current.CancellationToken);
+
+        Assert.True(dispatch.Handled);
+        Assert.True(dispatch.Outcome!.IsSuccess);
+        var rows = await harness.Context.RefreshTokens.AsNoTracking()
+            .Where(row => row.FamilyId == root.Id).ToListAsync(TestContext.Current.CancellationToken);
+        Assert.All(rows, row => Assert.False(row.IsRevoked));
+        Assert.Single(rows, row => row.ParentId == root.Id);
     }
 
     [Fact]

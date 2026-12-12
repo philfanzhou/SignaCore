@@ -62,12 +62,13 @@ and original `auth_time`. A root has `family_id=id` and no parent. Each rotation
 child whose parent is the presented member (`PS-06`).
 
 Confidential roots retain their seven-day deadline. Every child copies the root deadline exactly;
-rotation never extends the family. The session's 30-minute idle boundary is still read live and
-is never slid by refresh.
+rotation never extends the family. The session's idle and absolute deadlines are never slid by
+refresh, and they no longer end the family: an `offline_access` family outlives a time-expired
+session and is bounded by explicit revocation, the application max-age, and its own deadline.
 
 For a Public root, the store accepts only an absolute deadline later than issuance and no
-later than seven days. The Code transaction must supply the earliest of that seven-day cap, the
-session absolute expiry, and `auth_time + identitySessionMaxAgeSeconds`. New Public roots and
+later than seven days. The Code transaction must supply the earliest of that seven-day cap and
+`auth_time + identitySessionMaxAgeSeconds`. New Public roots and
 descendants use the dedicated `sha256-public:` digest; historical Public families, Confidential
 families, and legacy tokens retain `sha256:`. Codes without `offline_access` create no root.
 
@@ -105,7 +106,8 @@ then drives a provider execution-strategy transaction:
    expired or its session is missing/revoked. If it is merely missing, expired, or explicitly
    revoked, execute `EV-32` without reuse handling.
 3. Recheck active account/application, Confidential refresh capability or Public Code policy, the complete current scope allow list,
-   session existence/revocation/idle/absolute expiry, and application max-age. Refresh never slides
+   session existence and explicit revocation, and application max-age. A session that only reached
+   its idle or absolute deadline is a time result and does not reject the rotation. Refresh never slides
    activity and never silently narrows scope.
 
    A Public family also requires current explicit refresh opt-in, a session maximum age
@@ -172,7 +174,7 @@ write/read owner and must not be used to infer a different outcome.
 
 | Trigger | Canonical owner | Refresh enforcement |
 | --- | --- | --- |
-| Session idle/absolute expiry | `EV-04`, `EV-32` | Next refresh atomically revokes the family for session expiry, returns `invalid_grant`, creates no child, and emits no reuse audit |
+| Session explicitly revoked or missing | `EV-04`, `EV-32` | Next refresh atomically revokes the family, returns `invalid_grant`, creates no child, and emits no reuse audit; a session that only reached its idle or absolute deadline rejects nothing |
 | Application max-age | `EV-05`, `EV-32` | Next refresh atomically revokes that application's family for max-age, without global session change |
 | Prepared logout | `EV-06` | Logout transaction explicitly revokes every family bound to the session before success |
 | Logout without a matching usable cookie | `EV-07` | Logout-request consumption changes no family, session, code, or token state |

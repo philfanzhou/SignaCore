@@ -201,12 +201,17 @@ activity. Only a successful authorization request from the browser counts as act
 most once per minute, never beyond 12 hours); signing in, refreshing, calling UserInfo, and
 preparing logout do not extend it. This has direct consequences:
 
-- A refresh token stops working when the session ends: after 30 minutes without a browser
-  authorization request, or 12 hours after sign-in, refresh answers `invalid_grant` and UserInfo
-  answers `401 invalid_token`. Refresh never extends the session.
-- A service that wants users to stay signed in longer keeps its own session. When it needs fresh
-  SignaCore tokens, it sends the browser through the authorization endpoint again: while the
-  SignaCore session is usable the browser returns immediately; otherwise the user signs in again.
+- A refresh token keeps working after the session's idle or absolute deadline passes: an
+  `offline_access` family outlives the session. It stops working when the session is explicitly
+  revoked (logout, password change, account or application deactivation, administrative
+  revocation), when `identitySessionMaxAgeSeconds` is reached, or when the family reaches its own
+  deadline — seven days, or for a Public family the earlier of seven days and the application
+  maximum age. Refresh never extends the session.
+- UserInfo requires a live session: after 30 minutes without a browser authorization request, or
+  12 hours after sign-in, it answers `401 invalid_token`.
+- A service that wants the user to re-authenticate sends the browser through the authorization
+  endpoint again: while the SignaCore session is usable the browser returns immediately;
+  otherwise the user signs in again.
 - `identitySessionMaxAgeSeconds` shortens the limit for one application only.
 - Access tokens already issued stay valid downstream until their own expiry (15 minutes for a
   Confidential client, 5 minutes for a Public client), even after sign-out or account

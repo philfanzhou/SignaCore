@@ -122,7 +122,7 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
 
     [Theory]
     [InlineData("wrong-client")]
-    [InlineData("session")]
+    [InlineData("session-revoked")]
     [InlineData("account")]
     [InlineData("application")]
     [InlineData("max-age")]
@@ -140,7 +140,13 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
             if (change == "wrong-client") db.AppRegistrations.Add(new AppRegistrationEntity
             { Id = Guid.NewGuid(), AppId = "refresh-other-client", AppName = "Other client", IsActive = true,
                 AppSecretHash = BCrypt.Net.BCrypt.HashPassword(ClientSecret), CreatedAt = DateTimeOffset.UtcNow, AllowRefreshToken = true });
-            if (change == "session") session.IdleExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1);
+            if (change == "session-revoked")
+            {
+                // A time-expired session no longer ends an offline family; an explicit revocation
+                // still does.
+                session.RevokedAt = DateTimeOffset.UtcNow;
+                session.RevocationReason = "administrative";
+            }
             if (change == "account") (await db.Accounts.SingleAsync(x => x.Id == seed.AccountId, TestContext.Current.CancellationToken)).IsActive = false;
             if (change == "application") app.IsActive = false;
             if (change == "max-age") { app.IdentitySessionMaxAgeSeconds = 60; session.AuthTime = DateTimeOffset.UtcNow.AddMinutes(-5); }
@@ -156,7 +162,7 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
         var context = verification.ServiceProvider.GetRequiredService<IdentityDbContext>();
         var root = Assert.Single(await context.RefreshTokens.Where(x => x.FamilyId == seed.RootId).ToListAsync(TestContext.Current.CancellationToken));
         Assert.Null(root.ConsumedAt);
-        Assert.Equal(change is "session" or "max-age" or "scope", root.IsRevoked);
+        Assert.Equal(change is "session-revoked" or "max-age" or "scope", root.IsRevoked);
         if (change == "wrong-client")
         {
             using var accepted = await RefreshPostAsync(a, seed.Tokens.Refresh);

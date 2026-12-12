@@ -91,6 +91,21 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
             }
             foreach (var grant in new[] { "authorization_code", "refresh_token" })
             {
+                if (grant == "refresh_token" && change is "idle" or "absolute")
+                {
+                    // An offline family outlives a time-expired session. The first host rotates it
+                    // successfully; a second attempt would only replay the consumed member, so the
+                    // rotation is asserted once.
+                    if (ReferenceEquals(host, a))
+                    {
+                        using var rotated = await StateTokenAsync(host, grant, seed.Refresh);
+                        Assert.Equal(HttpStatusCode.OK, rotated.StatusCode);
+                        var rotatedBody = await rotated.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
+                        Assert.False(string.IsNullOrEmpty(rotatedBody.GetProperty("refresh_token").GetString()));
+                    }
+                    continue;
+                }
+
                 using var rejected = await StateTokenAsync(host, grant, grant == "authorization_code" ? seed.PendingCode : seed.Refresh);
                 var error = change == "application" ? "invalid_client" : "invalid_grant";
                 var actual = await StateErrorAsync(rejected, error);

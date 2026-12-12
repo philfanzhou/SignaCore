@@ -23,7 +23,11 @@ public enum RefreshFamilyRevocationReason
     /// <summary><c>EV-31</c>: detected reuse of a consumed member revoked that member's live descendants.</summary>
     RefreshReuse,
 
-    /// <summary><c>EV-32</c>: the rejecting refresh found the session idle/absolute expired (or revoked).</summary>
+    /// <summary>
+    /// <c>EV-32</c>: the rejecting refresh found the session idle/absolute expired. Retained for
+    /// its numeric value; refresh no longer emits it, because an interactive family outlives a
+    /// session's time-based expiry.
+    /// </summary>
     SessionExpired,
 
     /// <summary><c>EV-32</c>: the rejecting refresh found no session row — missing authority, never a guessed session.</summary>
@@ -53,7 +57,14 @@ public enum RefreshFamilyRevocationReason
     /// Only this application's family is revoked; the session stays live. Appended last so every
     /// existing member keeps its numeric value.
     /// </summary>
-    SmsAdmission
+    SmsAdmission,
+
+    /// <summary>
+    /// <c>EV-32</c>: the rejecting refresh found the identity session explicitly revoked. An
+    /// interactive family outlives a session's time-based expiry, so only an explicit revocation
+    /// ends it here. Appended last so every existing member keeps its numeric value.
+    /// </summary>
+    SessionRevoked
 }
 
 /// <summary>

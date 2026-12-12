@@ -342,8 +342,8 @@ selected that application. Keep browser
 credentials out of cookies and use HTTPS, PKCE, and a suitable script isolation policy.
 
 Public Code refresh is an explicit per-application opt-in. It requires a 1–43200-second session
-maximum age and `offline_access`; the family ends at the earliest of seven days, the original
-session absolute expiry, or that application maximum age. Use HTTPS,
+maximum age and `offline_access`; the family ends at the earliest of seven days or that application
+maximum age. Use HTTPS,
 isolate scripts, retain bearer tokens in memory for the shortest practical time, and clear them
 on logout; high-privilege administration should prefer a confidential BFF. Rolling back to a
 binary without `sha256-public:` family support requires affected Public clients to sign in again.

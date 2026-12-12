@@ -406,7 +406,7 @@ public sealed class OAuthInteractiveRefreshRotationTests : IClassFixture<Identit
     }
 
     [Fact]
-    public async Task Rotate_WhenTheSessionIdledOut_RevokesTheFamilyAndRejects()
+    public async Task Rotate_WhenTheSessionIdledOut_StillRotatesTheFamily()
     {
         var seeded = await SeedRedeemedFamilyAsync();
         await ExecuteAsync(context => context.IdentitySessions
@@ -419,9 +419,15 @@ public sealed class OAuthInteractiveRefreshRotationTests : IClassFixture<Identit
         http.DefaultRequestHeaders.Authorization = BasicHeader(AppId, AppSecret);
         using var response = await http.PostAsync(
             "/oauth2/token", RefreshForm(seeded.RefreshToken), TestContext.Current.CancellationToken);
+        await AssertPs15SuccessAsync(response, seeded);
 
-        await AssertInvalidGrantAsync(response, expectReplayAudit: false, rootId: seeded.RootId);
-        Assert.True((await GetFamilyAsync(seeded.RootId)).All(row => row.IsRevoked));
+        var family = await GetFamilyAsync(seeded.RootId);
+        Assert.Equal(2, family.Count);
+        Assert.All(family, row => Assert.False(row.IsRevoked));
+        // EV-04: refresh never slides the session; the idle deadline stays in the past.
+        var session = await QueryAsync(context => context.IdentitySessions.AsNoTracking()
+            .SingleAsync(row => row.Id == seeded.SessionId, TestContext.Current.CancellationToken));
+        Assert.True(session.IdleExpiresAt < DateTimeOffset.UtcNow);
     }
 
     [Fact]

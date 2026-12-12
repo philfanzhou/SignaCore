@@ -615,10 +615,12 @@ public sealed class AuthorizationCodeRedemption(
                 DateTimeOffset? publicDeadline = null;
                 if (currentApplication.ClientType == OidcClientType.Public)
                 {
+                    // A Public family outlives the session's absolute expiry (EV-32 no longer
+                    // rejects on a time-expired session), so the session column no longer bounds
+                    // it: the family cap and the application's session max-age still do.
                     publicDeadline = new[]
                     {
                         now.AddDays(IdentityConstants.InteractiveRefreshFamilyLifetimeDays),
-                        lockedSession.AbsoluteExpiresAt,
                         lockedCode.AuthTime.AddSeconds(currentApplication.IdentitySessionMaxAgeSeconds!.Value)
                     }.Min();
                     if (publicDeadline <= now)
