@@ -47,7 +47,7 @@ case-sensitive unless the row explicitly names normalization.
 | Identity session | 30-minute sliding idle lifetime; 12-hour non-sliding absolute lifetime |
 | ID token | RS256, 5-minute lifetime |
 | Interactive access token | RS256 `typ: at+jwt`, Public 5-minute or Confidential 15-minute lifetime |
-| Interactive refresh token | 32 CSPRNG bytes, unpadded base64url, 43 characters; SHA-256 digest stored; no later than 7 days and never usable beyond its identity session |
+| Interactive refresh token | 32 CSPRNG bytes, unpadded base64url, 43 characters; SHA-256 digest stored; no later than 7 days; it outlives its identity session's idle and absolute expiry and ends only on explicit revocation, a missing session row, the application session max-age, or its own deadline |
 | Consumed-code retention | 24 hours after code expiry, so replay remains distinguishable from missing |
 | Normal scope order | `openid profile offline_access` with absent values omitted |
 | Browser SMS send budget per continuation | At most 5 counted send requests per continuation (`PS-03` `sms_code_send_count`) |
@@ -573,8 +573,8 @@ token before `exp`.
 A Public caller must isolate scripts, keep bearer tokens in memory for the shortest
 practical time, and clear them on logout. Browser-readable tokens cannot prevent XSS, malicious
 scripts, or first use of a stolen bearer; high-privilege management should prefer a confidential
-BFF. Public refresh roots have the earliest deadline of seven days, the session absolute expiry,
-and the configured maximum age from original `auth_time`; descendants never slide that deadline.
+BFF. Public refresh roots have the earliest deadline of seven days and the configured maximum
+age from original `auth_time`; descendants never slide that deadline.
 
 Browser SMS guarantees that the send and login responses do not reveal whether a phone is
 registered, admitted, disabled, or revoked through status, headers, or body, and that an `Sms`

@@ -63,6 +63,20 @@ that removes it.
   it, so a time-expired session can now stay up to seven days instead of being removed one day
   after its deadline. The existing cleanup predicate already enforces this; only the duration
   changes.
+- **Residual windows this widens:** two cut-offs that used to arrive with the session's time-based
+  expiry now depend on an explicit action.
+  - An administrative password reset deliberately keeps existing sessions and tokens
+    (`docs/modules/Admin/UserManagement/02-SPEC.md`). A family issued before such a reset can now
+    stay usable until its own deadline — seven days for a Confidential family, the application
+    session max-age for a Public one — unless the account is disabled or the session is revoked.
+  - Logout revokes the families bound to the session being ended. A family bound to an older,
+    time-expired session is not ended by signing in again or by logging out of a newer session; it
+    ends with a password change, account deactivation, administrative session revocation,
+    application deactivation, refresh capability off, or `/oauth2/revoke` from a Confidential
+    client.
+- **Public family deadline:** removing the session absolute expiry term changes no stored value.
+  `auth_time` is immutable, the session absolute expiry is `auth_time + 12 hours`, and a Public
+  session max-age cannot exceed 12 hours, so the removed term was never the minimum.
 
 ## Alternatives considered
 

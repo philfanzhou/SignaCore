@@ -12,8 +12,8 @@ namespace SignaCore.Domain.Services;
 /// authoritative and is never rewritten — so the reason exists to keep every caller of the family
 /// API on one of the canonical events: code replay (<c>EV-24</c>) and the rotation-time
 /// <c>EV-32</c> causes
-/// (session expiry, missing session authority, application max-age, SMS admission, scope
-/// removal) that revoke the family in the rejecting refresh transaction itself.
+/// (explicit session revocation, missing session authority, application max-age, SMS admission,
+/// scope removal) that revoke the family in the rejecting refresh transaction itself.
 /// </summary>
 public enum RefreshFamilyRevocationReason
 {

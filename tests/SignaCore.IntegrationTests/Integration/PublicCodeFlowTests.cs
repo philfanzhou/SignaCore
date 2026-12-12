@@ -282,9 +282,11 @@ public sealed class PublicCodeFlowTests(IdentityServerFixture fixture) : IClassF
                 .SingleAsync(row => row.Id == root.IdentitySessionId, token);
             Assert.Equal(new[]
             {
-                root.CreatedAt.AddDays(7), identitySession.AbsoluteExpiresAt,
-                root.AuthTime!.Value.AddSeconds(3600)
+                root.CreatedAt.AddDays(7), root.AuthTime!.Value.AddSeconds(3600)
             }.Min(), root.ExpiresAt);
+            // A Public session max-age never exceeds the 12-hour absolute session limit, so the
+            // family deadline can never run past the session's absolute expiry.
+            Assert.True(root.ExpiresAt <= identitySession.AbsoluteExpiresAt);
         }
 
         using var rotationRequest = new HttpRequestMessage(HttpMethod.Post, "/oauth2/token")

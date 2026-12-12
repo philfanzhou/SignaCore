@@ -213,6 +213,10 @@ preparing logout do not extend it. This has direct consequences:
   endpoint again: while the SignaCore session is usable the browser returns immediately;
   otherwise the user signs in again.
 - `identitySessionMaxAgeSeconds` shortens the limit for one application only.
+- Signing in again does not end a family bound to an older session, and signing out ends only the
+  families bound to the session being signed out. A family bound to an abandoned session ends with
+  a password change, account deactivation, administrative revocation, or `/oauth2/revoke` from a
+  Confidential client.
 - Access tokens already issued stay valid downstream until their own expiry (15 minutes for a
   Confidential client, 5 minutes for a Public client), even after sign-out or account
   deactivation. A downstream service that needs an immediate cut-off must check state itself.

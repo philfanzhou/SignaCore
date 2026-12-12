@@ -93,15 +93,17 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
             {
                 if (grant == "refresh_token" && change is "idle" or "absolute")
                 {
-                    // An offline family outlives a time-expired session. The first host rotates it
-                    // successfully; a second attempt would only replay the consumed member, so the
-                    // rotation is asserted once.
+                    // An offline family outlives a time-expired session: the first host rotates it,
+                    // and the peer instance accepts the returned child.
                     if (ReferenceEquals(host, a))
                     {
                         using var rotated = await StateTokenAsync(host, grant, seed.Refresh);
                         Assert.Equal(HttpStatusCode.OK, rotated.StatusCode);
                         var rotatedBody = await rotated.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
-                        Assert.False(string.IsNullOrEmpty(rotatedBody.GetProperty("refresh_token").GetString()));
+                        var child = rotatedBody.GetProperty("refresh_token").GetString();
+                        Assert.False(string.IsNullOrEmpty(child));
+                        using var peer = await StateTokenAsync(b, grant, child!);
+                        Assert.Equal(HttpStatusCode.OK, peer.StatusCode);
                     }
                     continue;
                 }

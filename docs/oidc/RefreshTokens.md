@@ -8,7 +8,8 @@ document remains the semantic reference.** Read the [directory boundary](./READM
 [interactive persistence](./Persistence.md) first.
 
 An interactive refresh token extends one confidential BFF or explicitly opted-in Public Code
-authorization while its original identity session and current application policy remain usable.
+authorization while its original identity session is neither explicitly revoked nor missing and
+current application policy remains usable.
 Public Code + S256 can request `offline_access` only with a bounded refresh policy; Code redemption
 then creates the root in the same transaction as code consumption and audit. It is an opaque,
 rotating bearer credential, not a portable account credential. A Public application's exact
@@ -189,7 +190,7 @@ write/read owner and must not be used to infer a different outcome.
 | Signing-key rotation | `EV-16` | Family state is unchanged; a successful refresh uses the current `kid` |
 | Correctly bound code replay | `EV-24` | Directly revoke only the exact root family linked by that code and revoke the session; sibling families become unusable only through the session check |
 | Session row missing | `EV-32` | A still-retained family is atomically revoked for missing authority; no session is guessed and no reuse audit is emitted |
-| SMS admission predicate false for an `Sms` session | `EV-38`, `EV-32` | Next refresh atomically revokes that application's family with reason `sms_admission` and returns `invalid_grant`; checked after session missing/expiry and application max-age and before scope removal; other applications and the session are unchanged, and a later restored admission does not revive the family |
+| SMS admission predicate false for an `Sms` session | `EV-38`, `EV-32` | Next refresh atomically revokes that application's family with reason `sms_admission` and returns `invalid_grant`; checked after session missing/explicit revocation and application max-age and before scope removal; other applications and the session are unchanged, and a later restored admission does not revive the family |
 
 A canonical whole-family revocation sets `is_revoked` on every unrevoked retained member and commits
 the closed cause in the triggering audit/state unit (`PS-11`). This is distinct from `EV-14`, which
