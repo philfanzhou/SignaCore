@@ -16,6 +16,18 @@ public class DbOtpService : IOtpService
     private readonly SmsSenderResolver _senderResolver;
     private readonly byte[] _macKey;
 
+    /// <summary>The lowest generated one-time code, inclusive.</summary>
+    private const int OtpCodeLowerBound = 100000;
+
+    /// <summary>The exclusive upper bound of a generated one-time code.</summary>
+    private const int OtpCodeUpperBoundExclusive = 1000000;
+
+    /// <summary>The window the hourly send budget is counted in.</summary>
+    private static readonly TimeSpan HourlySendWindow = TimeSpan.FromHours(1);
+
+    /// <summary>The window the daily send budget is counted in.</summary>
+    private static readonly TimeSpan DailySendWindow = TimeSpan.FromDays(1);
+
     public DbOtpService(
         SmsOptions options,
         ILogger<DbOtpService> logger,
@@ -84,7 +96,7 @@ public class DbOtpService : IOtpService
             return SendAttempt.Failed(OtpSendOutcome.ProfileMissing, ExceptionDispatchInfo.Capture(exception));
         }
 
-        var code = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+        var code = RandomNumberGenerator.GetInt32(OtpCodeLowerBound, OtpCodeUpperBoundExclusive).ToString();
         var otp = existing ?? new OtpEntity { Id = Guid.NewGuid(), AppRegistrationId = appRegistrationId, Phone = phone };
         if (existing == null) await _otpRepository.AddAsync(otp, cancellationToken);
 
@@ -193,7 +205,7 @@ public class DbOtpService : IOtpService
 
     private string ComputeMac(Guid appRegistrationId, string phone, string code)
     {
-        if (_macKey.Length < 32)
+        if (_macKey.Length < SmsOptions.MinimumHmacKeyBytes)
             throw new InvalidOperationException("A stable SMS OTP HMAC key is required.");
         using var hmac = new HMACSHA256(_macKey);
         return Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes($"{appRegistrationId:N}|{phone}|{code}")));
@@ -206,23 +218,23 @@ public class DbOtpService : IOtpService
             return SendAttempt.Rejected(OtpSendOutcome.Locked, "Too many verification attempts. Please try again later.");
         if (now - otp.CreatedAt < TimeSpan.FromSeconds(_options.MinSendIntervalSeconds))
             return SendAttempt.Rejected(OtpSendOutcome.ResendInterval, "Verification code requested too frequently.");
-        if (now - otp.HourWindowStartedAt < TimeSpan.FromHours(1) && otp.HourSendCount >= _options.MaxSendsPerHour)
+        if (now - otp.HourWindowStartedAt < HourlySendWindow && otp.HourSendCount >= _options.MaxSendsPerHour)
             return SendAttempt.Rejected(OtpSendOutcome.HourlyWindow, "Hourly verification-code limit exceeded.");
-        if (now - otp.DayWindowStartedAt < TimeSpan.FromDays(1) && otp.DaySendCount >= _options.MaxSendsPerDay)
+        if (now - otp.DayWindowStartedAt < DailySendWindow && otp.DaySendCount >= _options.MaxSendsPerDay)
             return SendAttempt.Rejected(OtpSendOutcome.DailyWindow, "Daily verification-code limit exceeded.");
         return null;
     }
 
     private static void UpdateSendWindows(OtpEntity otp, DateTimeOffset now)
     {
-        if (otp.HourWindowStartedAt == default || now - otp.HourWindowStartedAt >= TimeSpan.FromHours(1))
+        if (otp.HourWindowStartedAt == default || now - otp.HourWindowStartedAt >= HourlySendWindow)
         {
             otp.HourWindowStartedAt = now;
             otp.HourSendCount = 1;
         }
         else otp.HourSendCount++;
 
-        if (otp.DayWindowStartedAt == default || now - otp.DayWindowStartedAt >= TimeSpan.FromDays(1))
+        if (otp.DayWindowStartedAt == default || now - otp.DayWindowStartedAt >= DailySendWindow)
         {
             otp.DayWindowStartedAt = now;
             otp.DaySendCount = 1;
