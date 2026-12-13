@@ -75,6 +75,11 @@ notification, bulk reset, unlock, or session revocation is provided.
 
 This differs from self-service `POST /api/profile/password`, which requires the old password and
 revokes account sessions and refresh tokens. Administrator reset deliberately keeps them active.
+To end them, an administrator disables the account or revokes the account's identity sessions from
+the account drawer. The drawer offers session revocation for every session that is not already
+revoked, including one that only reached its idle or absolute deadline: an offline refresh family
+outlives its session's expiry, and revoking the session is what ends that family
+([ADR 0011](../../../adr/0011-offline-refresh-families-outlive-session-expiry.md)).
 
 All logs and errors must redact passwords, application secrets, refresh tokens, OTP values, authorization headers, and private key material.
 

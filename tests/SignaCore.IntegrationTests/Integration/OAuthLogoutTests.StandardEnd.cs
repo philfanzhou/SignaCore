@@ -150,6 +150,107 @@ public sealed partial class OAuthLogoutTests
         Assert.NotNull(row.ConsumedAt);
     }
 
+    /// <summary>
+    /// Moves one deadline of the named session into the past and leaves the row unrevoked: the
+    /// time-expired state an offline family outlives. <paramref name="expiry"/> selects the idle
+    /// deadline with <c>"idle"</c> and the absolute deadline with any other value.
+    /// </summary>
+    private async Task ExpireSessionAsync(Guid sessionId, string expiry)
+    {
+        var past = DateTimeOffset.UtcNow.AddMinutes(-5);
+        await ExecuteAsync(async dbContext =>
+        {
+            var sessions = dbContext.IdentitySessions.Where(row => row.Id == sessionId);
+            if (expiry == "idle")
+            {
+                await sessions.ExecuteUpdateAsync(
+                    setters => setters.SetProperty(row => row.IdleExpiresAt, past),
+                    TestContext.Current.CancellationToken);
+            }
+            else
+            {
+                await sessions.ExecuteUpdateAsync(
+                    setters => setters.SetProperty(row => row.AbsoluteExpiresAt, past),
+                    TestContext.Current.CancellationToken);
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData("idle")]
+    [InlineData("absolute")]
+    public async Task StandardEnd_WhenTheSessionAlreadyExpired_AndTheCookieMatches_RevokesTheSessionAndItsFamily(
+        string expiry)
+    {
+        // An offline family outlives its session's time-based expiry (ADR 0011), so a browser can
+        // sign out long after the idle or absolute deadline. EV-06 keys on the matching cookie and
+        // the existing session row, not on a live session: the expired session is still revoked
+        // with reason logout and its family ends in the same committed unit.
+        using var host = CreateLogoutHost();
+        var (accountId, sessionId, cookieValue) = await LoginAndCaptureSessionAsync(host);
+        var familyRootId = await SeedInteractiveFamilyAsync(accountId, sessionId);
+        await ExpireSessionAsync(sessionId, expiry);
+        using var http = host.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            AllowAutoRedirect = false,
+            HandleCookies = false
+        });
+        var idToken = await MintIdTokenAsync(accountId, sessionId);
+
+        using var response = await http.SendAsync(
+            StandardEndRequest(StandardEndPath(idToken, RegisteredPostLogoutUri, State), cookieValue),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Found, response.StatusCode);
+        Assert.Equal(
+            $"{RegisteredPostLogoutUri}?state={State}",
+            response.Headers.Location!.ToString());
+        AssertCookieDeleted(response);
+        var session = await GetSessionAsync(sessionId);
+        Assert.NotNull(session.RevokedAt);
+        Assert.Equal("logout", session.RevocationReason);
+        var family = await QueryAsync(async dbContext =>
+            await dbContext.RefreshTokens.AsNoTracking()
+                .SingleAsync(row => row.Id == familyRootId, TestContext.Current.CancellationToken));
+        Assert.True(family.IsRevoked);
+    }
+
+    [Fact]
+    public async Task StandardEnd_WhenTheSessionAlreadyExpired_WithoutTheCookie_ConsumesWithoutRevocation()
+    {
+        // EV-07 carried over to the expired state: without the browser's cookie the staged request
+        // is consumed and nothing is revoked. The offline family then ends only with an explicit
+        // revocation or its own deadline, which is the residual window ADR 0011 records.
+        using var host = CreateLogoutHost();
+        var (accountId, sessionId, _) = await LoginAndCaptureSessionAsync(host);
+        var familyRootId = await SeedInteractiveFamilyAsync(accountId, sessionId);
+        await ExpireSessionAsync(sessionId, "idle");
+        using var http = host.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            AllowAutoRedirect = false,
+            HandleCookies = false
+        });
+        var idToken = await MintIdTokenAsync(accountId, sessionId);
+
+        using var response = await http.SendAsync(
+            StandardEndRequest(StandardEndPath(idToken, RegisteredPostLogoutUri, State)),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Found, response.StatusCode);
+        var session = await GetSessionAsync(sessionId);
+        Assert.Null(session.RevokedAt);
+        var family = await QueryAsync(async dbContext =>
+            await dbContext.RefreshTokens.AsNoTracking()
+                .SingleAsync(row => row.Id == familyRootId, TestContext.Current.CancellationToken));
+        Assert.False(family.IsRevoked);
+        var row = await QueryAsync(async dbContext =>
+            await dbContext.LogoutRequests.AsNoTracking()
+                .SingleAsync(r => r.IdentitySessionId == sessionId, TestContext.Current.CancellationToken));
+        Assert.NotNull(row.ConsumedAt);
+    }
+
     [Theory]
     [InlineData("wrong-issuer")]
     [InlineData("wrong-audience")]

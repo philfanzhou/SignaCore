@@ -215,9 +215,12 @@ function sessionStatusClass(status: string) {
                     session.revocationReason || "未知"
                   }}）
                 </small>
+                <small v-else-if="session.status !== 'active'" class="muted-text">
+                  会话已过期，但绑定它的离线刷新令牌（如有）在到期或被撤销前仍然可用
+                </small>
               </div>
               <button
-                v-if="session.status === 'active'"
+                v-if="!session.revokedAt"
                 class="console-button danger compact"
                 :disabled="userSessionRevokingId === session.id"
                 @click="revokeUserSession(session)"
