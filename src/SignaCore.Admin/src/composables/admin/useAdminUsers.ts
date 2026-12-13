@@ -233,7 +233,7 @@ async function revokeUserSession(session: AdminIdentitySessionItem) {
   const target = selectedUser.value;
   if (!target) return;
   await confirmDangerAction(
-    "确认撤销该身份会话？该会话绑定的浏览器登录将立即失效。",
+    "确认撤销该身份会话？该会话的浏览器登录和绑定它的刷新令牌将立即失效。",
     "撤销身份会话",
     "撤销",
     "撤销身份会话失败",

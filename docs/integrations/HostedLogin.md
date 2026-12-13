@@ -164,8 +164,9 @@ With `offline_access`, send `POST token_endpoint` with `grant_type=refresh_token
 token, a new ID token without `nonce`, and a new refresh token; the old one is spent. Presenting a
 spent refresh token again answers `invalid_grant` and revokes every refresh token issued after it,
 so two parts of the service must never share one refresh token. A refresh token lasts at most seven
-days and never outlives the user's SignaCore session (see [Session lifetime](#8-session-lifetime));
-for a Public client it also ends at the application's maximum session age. A Confidential client
+days and, for a Public client, also ends at the application's maximum session age. It outlives a
+SignaCore session that only reached its idle or absolute deadline, and it stops working once the
+session is explicitly revoked (see [Session lifetime](#8-session-lifetime)). A Confidential client
 can revoke a refresh token with `POST revocation_endpoint`; a Public client cannot.
 
 ## 7. Sign out with prepared logout

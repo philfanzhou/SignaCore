@@ -134,6 +134,7 @@
 .text-button { color: var(--console-blue); font-size: 11px; font-weight: 700; }
 .text-button:hover { text-decoration: underline; }
 .danger-text { color: var(--console-red); }
+.muted-text { color: var(--console-muted); }
 
 .console-metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 15px; }
 .console-metric { min-height: 139px; display: flex; flex-direction: column; justify-content: space-between; padding: 20px 21px; border: 1px solid var(--console-line); border-radius: var(--console-radius); background: var(--console-card); box-shadow: 0 8px 23px rgba(38, 53, 63, .04); }

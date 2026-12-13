@@ -33,7 +33,7 @@ The state words in this document are deliberately disjoint.
 | `consumed` | A successful one-time operation committed `consumed_at`. Consumption is not revocation. |
 | `replay` | A request presented a credential whose committed `consumed_at` was already non-null. Replay is an event with audit and response effects, not another value in the consumed field. |
 | `live session` | The row exists; `revoked_at` is null; idle and absolute expiries are in the future; the account is active; and, for an application operation, `auth_time + identity_session_max_age` is in the future when that cap exists and, for a session whose auth method is `Sms`, the `PS-04` SMS admission predicate holds for that application. |
-| `live family` | The interactive family has not been explicitly revoked, its presented member is unconsumed and unrevoked, its token expiry is in the future, its bound session is live, its account and application are active, and its scope remains allowed. |
+| `live family` | The interactive family has not been explicitly revoked, its presented member is unconsumed and unrevoked, its token expiry is in the future, its bound session exists and is not explicitly revoked (a session that only reached its idle or absolute deadline still leaves the family live, `EV-04`), its account and application are active, and its scope remains allowed. |
 
 Boundary comparisons use one captured UTC operation time. An expiring request, session, code, or token is valid only when
 `operation_time < expires_at`; equality is expired. All ordinal comparisons below are
