@@ -31,12 +31,7 @@ internal static class Banner
             "=============================================================="
         };
 
-        foreach (var line in lines)
-        {
-            Console.Out.WriteLine(line);
-        }
-
-        Console.Out.Flush();
+        WriteLines(lines);
     }
 
     /// <summary>
@@ -59,12 +54,7 @@ internal static class Banner
             "=============================================================="
         };
 
-        foreach (var line in lines)
-        {
-            Console.Out.WriteLine(line);
-        }
-
-        Console.Out.Flush();
+        WriteLines(lines);
     }
 
     public static void WriteSetupCode(string code, DateTimeOffset expiresAt)
@@ -86,6 +76,11 @@ internal static class Banner
             "=============================================================="
         };
 
+        WriteLines(lines);
+    }
+
+    private static void WriteLines(string[] lines)
+    {
         foreach (var line in lines)
         {
             Console.Out.WriteLine(line);
