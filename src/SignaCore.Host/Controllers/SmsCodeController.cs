@@ -55,7 +55,7 @@ public class SmsCodeController : ControllerBase
     {
         if (string.IsNullOrWhiteSpace(request.Phone))
         {
-            return Ok(new SmsCodeResponse { Success = false, Message = "Phone number is required" });
+            return Failure("Phone number is required");
         }
 
         var app = HttpContext.GetValidatedApp()
@@ -64,29 +64,24 @@ public class SmsCodeController : ControllerBase
 
         if (app.SmsLoginMode == SmsLoginMode.Disabled)
         {
-            return Ok(new SmsCodeResponse
-            {
-                Success = false,
-                Message = "SMS login is disabled for this application",
-                Code = LegacyAuthResponseCodes.SmsLoginDisabled
-            });
+            return Failure("SMS login is disabled for this application", LegacyAuthResponseCodes.SmsLoginDisabled);
         }
         if (string.IsNullOrWhiteSpace(app.SmsProfileKey))
-            return Ok(new SmsCodeResponse { Success = false, Message = "SMS provider is not configured for this application" });
+            return Failure("SMS provider is not configured for this application");
         if (!MainlandChinaPhoneNumber.TryNormalize(request.Phone, out var phone))
-            return Ok(new SmsCodeResponse { Success = false, Message = "Invalid mainland China mobile number" });
+            return Failure("Invalid mainland China mobile number");
 
         var existingAdmission = await _admissionService.FindAsync(app.Id, phone, cancellationToken);
         if (existingAdmission is { Account.IsActive: false })
-            return Ok(new SmsCodeResponse { Success = false, Message = "Account is disabled" });
+            return Failure("Account is disabled");
         if (existingAdmission is { Access.IsActive: false })
-            return Ok(new SmsCodeResponse { Success = false, Message = "SMS access has been revoked" });
+            return Failure("SMS access has been revoked");
         if (app.SmsLoginMode == SmsLoginMode.ManualApproval)
         {
             if (existingAdmission is not { Access.IsActive: true } ||
                 existingAdmission.Access.ApprovalSource != SmsAccessApprovalSource.Admin)
             {
-                return Ok(new SmsCodeResponse { Success = false, Message = "SMS account is not authorized for this application" });
+                return Failure("SMS account is not authorized for this application");
             }
         }
 
@@ -105,7 +100,7 @@ public class SmsCodeController : ControllerBase
         catch (InvalidOperationException ex)
         {
             _logger.LogWarning("SMS code request failed: Phone={Phone}, Reason={Reason}", SensitiveDataMasker.MaskPhone(request.Phone), ex.Message);
-            return Ok(new SmsCodeResponse { Success = false, Message = ex.Message });
+            return Failure(ex.Message);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -114,7 +109,10 @@ public class SmsCodeController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "SMS code request exception: Phone={Phone}", SensitiveDataMasker.MaskPhone(request.Phone));
-            return Ok(new SmsCodeResponse { Success = false, Message = "Failed to send verification code" });
+            return Failure("Failed to send verification code");
         }
     }
+
+    private ActionResult<SmsCodeResponse> Failure(string message, string? code = null) =>
+        Ok(new SmsCodeResponse { Success = false, Message = message, Code = code });
 }
