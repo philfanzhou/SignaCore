@@ -48,7 +48,7 @@ public class CallbackRegistrationController : ControllerBase
 
         if (app is null && (string.IsNullOrEmpty(appId) || string.IsNullOrEmpty(appSecret)))
         {
-            return Ok(new RegisterCallbackResponse { Success = false, Message = "AppId and AppSecret are required" });
+            return Failure("AppId and AppSecret are required");
         }
 
         if (!string.IsNullOrWhiteSpace(request.CallbackUrl))
@@ -58,14 +58,14 @@ public class CallbackRegistrationController : ControllerBase
                 cancellationToken);
             if (!urlValidation.IsValid)
             {
-                return Ok(new RegisterCallbackResponse { Success = false, Message = $"Invalid callback URL: {urlValidation.ErrorMessage}" });
+                return Failure($"Invalid callback URL: {urlValidation.ErrorMessage}");
             }
         }
 
         app ??= await _appRegistrationRepository.GetByAppIdAsync(appId!, cancellationToken);
         if (app is null)
         {
-            return Ok(new RegisterCallbackResponse { Success = false, Message = "AppId not registered" });
+            return Failure("AppId not registered");
         }
 
         if (HttpContext.GetValidatedApp() is null)
@@ -80,7 +80,7 @@ public class CallbackRegistrationController : ControllerBase
             {
                 _logger.LogWarning("Callback registration failed: AppId={AppId}, Reason=AppSecret mismatch",
                     LogValueSanitizer.Sanitize(appId));
-                return Ok(new RegisterCallbackResponse { Success = false, Message = "AppSecret mismatch" });
+                return Failure("AppSecret mismatch");
             }
         }
 
@@ -97,4 +97,7 @@ public class CallbackRegistrationController : ControllerBase
             ExpiresAt = app.CallbackExpiresAt.HasValue ? app.CallbackExpiresAt.Value.ToUnixTimeSeconds() : 0
         });
     }
+
+    private ActionResult<RegisterCallbackResponse> Failure(string message) =>
+        Ok(new RegisterCallbackResponse { Success = false, Message = message });
 }
