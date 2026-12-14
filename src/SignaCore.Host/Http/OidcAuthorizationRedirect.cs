@@ -20,15 +20,7 @@ public static class OidcAuthorizationRedirect
         string? state,
         string issuer)
     {
-        ArgumentNullException.ThrowIfNull(registeredRedirectUri);
-
-        // The registered URI may already carry a query, which registration preserves verbatim.
-        var separator = registeredRedirectUri.Contains('?', StringComparison.Ordinal)
-            ? '&'
-            : '?';
-
-        var builder = new StringBuilder(registeredRedirectUri);
-        builder.Append(separator);
+        var builder = CreateBuilder(registeredRedirectUri);
         AppendParameter(builder, "error", error, first: true);
         AppendParameter(builder, "error_description", errorDescription, first: false);
         if (state is not null)
@@ -53,21 +45,25 @@ public static class OidcAuthorizationRedirect
         string state,
         string issuer)
     {
-        ArgumentNullException.ThrowIfNull(registeredRedirectUri);
-
-        // The registered URI may already carry a query, which registration preserves verbatim.
-        var separator = registeredRedirectUri.Contains('?', StringComparison.Ordinal)
-            ? '&'
-            : '?';
-
-        var builder = new StringBuilder(registeredRedirectUri);
-        builder.Append(separator);
+        var builder = CreateBuilder(registeredRedirectUri);
         AppendParameter(builder, "code", code, first: true);
         // The IN-05 alphabet is exactly the URI unreserved set, so escaping leaves a valid
         // state unchanged and the client sees the bytes it sent.
         AppendParameter(builder, "state", state, first: false);
         AppendParameter(builder, "iss", issuer, first: false);
         return builder.ToString();
+    }
+
+    private static StringBuilder CreateBuilder(string registeredRedirectUri)
+    {
+        ArgumentNullException.ThrowIfNull(registeredRedirectUri);
+
+        // The registered URI may already carry a query, which registration preserves verbatim.
+        var builder = new StringBuilder(registeredRedirectUri);
+        builder.Append(registeredRedirectUri.Contains('?', StringComparison.Ordinal)
+            ? '&'
+            : '?');
+        return builder;
     }
 
     private static void AppendParameter(StringBuilder builder, string name, string value, bool first)
