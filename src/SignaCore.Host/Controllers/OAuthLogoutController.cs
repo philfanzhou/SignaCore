@@ -187,9 +187,7 @@ public sealed class OAuthLogoutController : ControllerBase
     [HttpGet("logout")]
     public async Task<IActionResult> Complete(CancellationToken cancellationToken)
     {
-        ApplyBrowserSecurityHeaders();
-        cancellationToken.ThrowIfCancellationRequested();
-        var profile = IdentityCookieProfile.Resolve(HttpContext);
+        var profile = PrepareCompletionProfile(cancellationToken);
         if (profile is null) return LocalBadRequest();
 
         // IN-35: exactly one query field, the 43-character handle; anything else is the single
@@ -252,9 +250,7 @@ public sealed class OAuthLogoutController : ControllerBase
     [HttpGet("session/end")]
     public async Task<IActionResult> StandardEnd(CancellationToken cancellationToken)
     {
-        ApplyBrowserSecurityHeaders();
-        cancellationToken.ThrowIfCancellationRequested();
-        var profile = IdentityCookieProfile.Resolve(HttpContext);
+        var profile = PrepareCompletionProfile(cancellationToken);
         if (profile is null) return LocalBadRequest();
 
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
@@ -361,6 +357,18 @@ public sealed class OAuthLogoutController : ControllerBase
     {
         Response.StatusCode = StatusCodes.Status400BadRequest;
         return Content(LocalErrorPage, HtmlContentType);
+    }
+
+    /// <summary>
+    /// Applies the browser security headers, observes cancellation, and resolves the identity
+    /// cookie profile shared by both browser completion endpoints; a null result maps to the
+    /// single local 400 response.
+    /// </summary>
+    private IdentityCookieProfile? PrepareCompletionProfile(CancellationToken cancellationToken)
+    {
+        ApplyBrowserSecurityHeaders();
+        cancellationToken.ThrowIfCancellationRequested();
+        return IdentityCookieProfile.Resolve(HttpContext);
     }
 
     /// <summary>
