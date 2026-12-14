@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using ServiceMantle.Audit;
 using SignaCore.Database;
 using SignaCore.Host.Audit;
@@ -72,8 +73,7 @@ public sealed class OidcAuthorizationSessionReuse(
             if (session is null
                 || IdentitySessionStore.Classify(session, now) != IdentitySessionState.Active)
             {
-                await transaction.RollbackAsync(operationToken);
-                return null;
+                return await AbortAsync(transaction, operationToken);
             }
 
             // ADR 0010 stage 2: the request's own max_age bound is judged under the same lock as
@@ -82,30 +82,26 @@ public sealed class OidcAuthorizationSessionReuse(
             if (maxAgeSeconds is int requestMaxAge
                 && now >= session.AuthTime.AddSeconds(requestMaxAge))
             {
-                await transaction.RollbackAsync(operationToken);
-                return null;
+                return await AbortAsync(transaction, operationToken);
             }
 
             var account = await accounts.GetByIdAsync(session.AccountId, operationToken);
             if (account is null || !account.IsActive)
             {
-                await transaction.RollbackAsync(operationToken);
-                return null;
+                return await AbortAsync(transaction, operationToken);
             }
 
             if (!await OidcCurrentAuthorizationPolicy.AllowsAsync(
                     dbContext, accepted, operationToken, uriPolicy))
             {
-                await transaction.RollbackAsync(operationToken);
-                return null;
+                return await AbortAsync(transaction, operationToken);
             }
 
             var application = await dbContext.AppRegistrations.AsNoTracking()
                 .SingleAsync(app => app.Id == accepted.ApplicationId, operationToken);
             if (ApplicationSessionLifetime.HasReachedMaxAge(application, session, now))
             {
-                await transaction.RollbackAsync(operationToken);
-                return null;
+                return await AbortAsync(transaction, operationToken);
             }
 
             // EV-38: an Sms session is usable here only while this application currently admits
@@ -113,16 +109,14 @@ public sealed class OidcAuthorizationSessionReuse(
             if (!await InteractiveSessionAuthMethodRules.AdmitsAsync(
                     smsAdmissions, session, application, operationToken))
             {
-                await transaction.RollbackAsync(operationToken);
-                return null;
+                return await AbortAsync(transaction, operationToken);
             }
 
             var touch = await identitySessions.TouchActivityAsync(sessionId, now, operationToken);
             if (touch == IdentitySessionActivityResult.Unavailable)
             {
                 // Unreachable while the row is locked; enforced against drift anyway.
-                await transaction.RollbackAsync(operationToken);
-                return null;
+                return await AbortAsync(transaction, operationToken);
             }
 
             var creation = await authorizationCodes.CreateAsync(
@@ -152,5 +146,17 @@ public sealed class OidcAuthorizationSessionReuse(
             await transaction.CommitAsync(operationToken);
             return creation.Code;
         }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Rolls the reuse unit back and returns the shared null "not reusable" result, so every
+    /// rejected branch leaves zero committed writes.
+    /// </summary>
+    private static async Task<string?> AbortAsync(
+        IDbContextTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        await transaction.RollbackAsync(cancellationToken);
+        return null;
     }
 }
