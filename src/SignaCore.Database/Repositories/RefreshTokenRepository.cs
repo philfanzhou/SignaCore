@@ -138,12 +138,7 @@ public class RefreshTokenRepository : IRefreshTokenRepository
         // with its consumption semantics belongs to the family API (#98).
         if (_dbContext.Database.CurrentTransaction is not null)
         {
-            var affectedRows = await _dbContext.RefreshTokens
-                .Where(token => token.TokenValue == tokenDigest
-                    && !token.IsRevoked
-                    && token.IdentitySessionId == null)
-                .ExecuteUpdateAsync(setters => setters
-                    .SetProperty(token => token.IsRevoked, true), cancellationToken);
+            var affectedRows = await RevokeLegacyForRotationAsync(tokenDigest, cancellationToken);
             if (affectedRows != 1)
             {
                 return false;
@@ -163,12 +158,7 @@ public class RefreshTokenRepository : IRefreshTokenRepository
             // transaction holds: when two requests rotate the same token at once, the later one
             // blocks on the row lock, re-evaluates is_revoked after the first commits, matches 0
             // rows, and returns false.
-            var affectedRows = await _dbContext.RefreshTokens
-                .Where(token => token.TokenValue == tokenDigest
-                    && !token.IsRevoked
-                    && token.IdentitySessionId == null)
-                .ExecuteUpdateAsync(setters => setters
-                    .SetProperty(token => token.IsRevoked, true), operationCancellationToken);
+            var affectedRows = await RevokeLegacyForRotationAsync(tokenDigest, operationCancellationToken);
 
             if (affectedRows != 1)
             {
@@ -196,6 +186,16 @@ public class RefreshTokenRepository : IRefreshTokenRepository
             return true;
         }, cancellationToken);
     }
+
+    private Task<int> RevokeLegacyForRotationAsync(
+        string tokenDigest,
+        CancellationToken cancellationToken) =>
+        _dbContext.RefreshTokens
+            .Where(token => token.TokenValue == tokenDigest
+                && !token.IsRevoked
+                && token.IdentitySessionId == null)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(token => token.IsRevoked, true), cancellationToken);
 
     public async Task<int> RemoveExpiredAndRevokedAsync(
         CancellationToken cancellationToken = default)
