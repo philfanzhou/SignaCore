@@ -133,15 +133,7 @@ public sealed class WechatAdmissionService : IWechatAdmissionService
             row => row.AppRegistrationId == app.Id && row.UserLoginId == userLoginId, cancellationToken);
         if (access == null)
         {
-            access = new AppWechatAccessEntity
-            {
-                Id = Guid.NewGuid(),
-                AppRegistrationId = app.Id,
-                UserLoginId = userLoginId,
-                ApprovalSource = source,
-                IsActive = true,
-                CreatedAt = DateTimeOffset.UtcNow
-            };
+            access = NewAccess(app.Id, userLoginId, source);
             _dbContext.AppWechatAccesses.Add(access);
             try
             {
@@ -291,6 +283,19 @@ public sealed class WechatAdmissionService : IWechatAdmissionService
         ProviderUserId = openId
     };
 
+    private static AppWechatAccessEntity NewAccess(
+        Guid appRegistrationId,
+        Guid userLoginId,
+        WechatAccessApprovalSource source) => new()
+    {
+        Id = Guid.NewGuid(),
+        AppRegistrationId = appRegistrationId,
+        UserLoginId = userLoginId,
+        ApprovalSource = source,
+        IsActive = true,
+        CreatedAt = DateTimeOffset.UtcNow
+    };
+
     private async Task<AppWechatAccessEntity> EnsureAccessAsync(
         Guid appRegistrationId,
         Guid userLoginId,
@@ -309,15 +314,7 @@ public sealed class WechatAdmissionService : IWechatAdmissionService
             return access;
         }
 
-        access = new AppWechatAccessEntity
-        {
-            Id = Guid.NewGuid(),
-            AppRegistrationId = appRegistrationId,
-            UserLoginId = userLoginId,
-            ApprovalSource = source,
-            IsActive = true,
-            CreatedAt = DateTimeOffset.UtcNow
-        };
+        access = NewAccess(appRegistrationId, userLoginId, source);
         _dbContext.AppWechatAccesses.Add(access);
         return access;
     }
