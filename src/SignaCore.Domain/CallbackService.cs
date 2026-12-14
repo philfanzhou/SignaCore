@@ -82,13 +82,7 @@ public class CallbackService : ICallbackService
 
             if (result.Roles != null)
             {
-                var validRoles = result.Roles
-                    .Where(r => !string.IsNullOrWhiteSpace(r) && r.Length <= MaxClaimValueLength)
-                    .Take(MaxClaimsPerType);
-                foreach (var role in validRoles)
-                {
-                    claims.Add(new Claim(IdentityConstants.ClaimRole, role));
-                }
+                AppendValidClaims(claims, result.Roles, IdentityConstants.ClaimRole);
                 if (result.Roles.Count > MaxClaimsPerType)
                 {
                     _logger.LogWarning("Callback returned too many roles ({Count}), truncated to {Max}", result.Roles.Count, MaxClaimsPerType);
@@ -97,13 +91,7 @@ public class CallbackService : ICallbackService
 
             if (result.Permissions != null)
             {
-                var validPermissions = result.Permissions
-                    .Where(p => !string.IsNullOrWhiteSpace(p) && p.Length <= MaxClaimValueLength)
-                    .Take(MaxClaimsPerType);
-                foreach (var permission in validPermissions)
-                {
-                    claims.Add(new Claim(IdentityConstants.ClaimPermission, permission));
-                }
+                AppendValidClaims(claims, result.Permissions, IdentityConstants.ClaimPermission);
                 if (result.Permissions.Count > MaxClaimsPerType)
                 {
                     _logger.LogWarning("Callback returned too many permissions ({Count}), truncated to {Max}", result.Permissions.Count, MaxClaimsPerType);
@@ -151,6 +139,17 @@ public class CallbackService : ICallbackService
         {
             _logger.LogError(ex, "Callback request exception: {Url}", DescribeForLog(callbackUrl));
             return new List<Claim>();
+        }
+    }
+
+    private static void AppendValidClaims(List<Claim> claims, List<string> values, string claimType)
+    {
+        var validValues = values
+            .Where(value => !string.IsNullOrWhiteSpace(value) && value.Length <= MaxClaimValueLength)
+            .Take(MaxClaimsPerType);
+        foreach (var value in validValues)
+        {
+            claims.Add(new Claim(claimType, value));
         }
     }
 
