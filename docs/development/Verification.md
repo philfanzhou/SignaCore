@@ -24,12 +24,33 @@ node --test 'samples/SignaCore.PublicSpa/test/*.test.mjs'
 dotnet test tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj --configuration Release
 ```
 
-Server database contract tests use environment-supplied connection strings. CI runs the supported provider matrix and uploads test results.
+In CI, `Build & Test` restores and builds the integration test project once, then runs four
+concurrent `dotnet test --no-build` processes. Each process is filtered to a balanced subset of
+test classes and writes its own TRX and Cobertura report under `reports/integration-shard-N/`.
+Separate processes isolate the process-wide SQLite pool clear without changing the test collection,
+assertions or semantics. The Node standard-library runner
+[`run_integration_shards.mjs`](../../.github/scripts/run_integration_shards.mjs) discovers the test
+classes from the built test project, and
+[`verify_integration_shards.mjs`](../../.github/scripts/verify_integration_shards.mjs) checks that
+every shard produced a passing TRX and coverage file, that no test name is duplicated across
+shards, and that the summed total/executed/skipped counts match the checked-in baseline
+(1568/1329/239). Any change to that inventory must update the baseline in the same PR after
+reviewing why it changed. Run the synthetic self-tests with:
+
+```bash
+node --test .github/scripts/test_integration_shards.test.mjs
+```
+
+Server database contract tests use environment-supplied connection strings. CI runs the supported
+provider matrix and uploads test results. Every job that sets up the .NET SDK enables
+`actions/setup-dotnet` NuGet caching; the cache key hashes `Directory.Packages.props`,
+`global.json` and `**/*.csproj`.
 
 ### Required OIDC matrix result gate
 
 The `Database Contract Matrix` job runs for pull requests targeting `main` and pushes to `main`,
-after `Build & Test`. `Protect main` requires this exact check name. The job has a **25-minute hard
+in parallel with `Build & Test`. `Protect main` requires this exact check name, and release
+publishing still waits for both jobs. The job has a **25-minute hard
 timeout** and enables PostgreSQL contracts with `RUN_SIGNACORE_DATABASE_CONTRACTS=true`. Its existing
 filter includes `DatabaseContractTests` plus the installation-adoption and migration-gate tests.
 
@@ -67,8 +88,9 @@ preserves available reports for diagnosis; it cannot turn a failed or cancelled 
 Only synthetic test data belongs in uploaded reports; never include live credentials or tokens.
 
 There are **zero automatic retries of test assertion failures**. Diagnose the first failed run and
-retain its evidence before any manual rerun. `docker-pull.sh` permits at most three pull attempts
-only for recognized transient registry/network failures; it does not retry tests. Runner, registry
+retain its evidence before any manual rerun. `docker-pull.sh` bounds each attempt with
+`DOCKER_PULL_TIMEOUT` (180 seconds by default) and permits at most three pull attempts only for
+recognized transient registry/network failures or timeouts; it does not retry tests. Runner, registry
 and PostgreSQL availability are outside the result gate's guarantee. For a gate change, record the
 actual PR job duration and inspect its uploaded TRX, then repeat that verification on the post-merge
 `main` run. Historical green runs and local self-tests do not replace those CI acceptance results.

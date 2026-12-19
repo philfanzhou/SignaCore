@@ -40,7 +40,12 @@ This produces `signacore:latest` from `src/SignaCore.Host/Dockerfile`. The image
 
 ### Where base images come from
 
-The .NET stages pull from Microsoft's container registry. Default local builds keep the official
+The .NET stages pull from Microsoft's container registry. Before `Build & Test` runs
+`build.sh`, CI pre-pulls the exact .NET base tags named by the Dockerfile through
+`.github/scripts/docker-pull.sh`: `mcr.microsoft.com/dotnet/sdk:10.0` (kept as a floating tag,
+not a digest) and `mcr.microsoft.com/dotnet/aspnet:10.0.16`. Each attempt has a 180-second timeout
+and at most three attempts are made for transient failures or timeouts, so a stalled layer pull
+cannot consume the job timeout. Default local builds keep the official
 multi-platform Node `24-alpine` tag from the AWS public mirror
 (`public.ecr.aws/docker/library/`). The Dockerfile has no `syntax` directive, which avoids an
 additional Docker Hub frontend pull. Both AWS Public ECR and Docker Hub impose anonymous quotas;
