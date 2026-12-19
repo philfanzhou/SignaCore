@@ -183,6 +183,31 @@ test('failed outcomes, incomplete definitions and bad counters fail', () => {
   }
 });
 
+test('truncated or mismatched XML fails', () => {
+  const base = [{ className: 'Ns.A', name: 'Ns.A.One', outcome: 'Passed' }];
+  const validTrx = trx(base);
+  const validCoverage = coverage();
+  const truncatedTrx = validTrx.slice(0, validTrx.indexOf('</ResultSummary>'));
+  const mismatchedTrx = validTrx.replace('</TestRun>', '</NotTestRun>');
+  const truncatedCoverage = validCoverage.slice(0, validCoverage.indexOf('>') + 1);
+  const mismatchedCoverage = validCoverage.replace('</coverage>', '</other>');
+  for (const [trxText, coverageText] of [
+    [truncatedTrx, validCoverage],
+    [mismatchedTrx, validCoverage],
+    [validTrx, truncatedCoverage],
+    [validTrx, mismatchedCoverage],
+  ]) {
+    const root = makeReport([base]);
+    const directory = path.join(root, 'integration-shard-1');
+    fs.writeFileSync(path.join(directory, 'signacore-integration.trx'), trxText);
+    fs.writeFileSync(
+      path.join(directory, 'signacore-integration.cobertura.xml'), coverageText);
+    const result = runVerifier(root, 1, 1, 1, 0);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Integration shards: status=invalid/);
+  }
+});
+
 test('invalid reports never echo raw values or stack traces', () => {
   const canary = 'SYNTHETIC_SECRET_VALUE';
   const root = makeReport([[]]);

@@ -55,11 +55,147 @@ function parseInteger(value) {
   return Number.parseInt(value, 10);
 }
 
-export function readTrx(file) {
-  const xml = readText(file);
-  if (!xml.trim()) {
+function assertWellFormedXml(xml) {
+  let cursor = 0;
+  const length = xml.length;
+
+  const skipWhitespace = () => {
+    const start = cursor;
+    while (cursor < length && /\s/.test(xml[cursor])) {
+      cursor += 1;
+    }
+    return cursor > start;
+  };
+
+  const skipComment = () => {
+    const end = xml.indexOf('-->', cursor + 4);
+    if (end < 0) {
+      throw new InvalidReport();
+    }
+    cursor = end + 3;
+  };
+
+  const skipProcessingInstruction = () => {
+    const end = xml.indexOf('?>', cursor + 2);
+    if (end < 0) {
+      throw new InvalidReport();
+    }
+    cursor = end + 2;
+  };
+
+  const skipMisc = () => {
+    for (;;) {
+      skipWhitespace();
+      if (xml.startsWith('<!--', cursor)) {
+        skipComment();
+      } else if (xml.startsWith('<?', cursor)) {
+        skipProcessingInstruction();
+      } else {
+        return;
+      }
+    }
+  };
+
+  const readName = () => {
+    const match = /^[A-Za-z_:][\w:.-]*/.exec(xml.slice(cursor));
+    if (!match) {
+      throw new InvalidReport();
+    }
+    cursor += match[0].length;
+    return match[0];
+  };
+
+  const parseElement = () => {
+    if (xml[cursor] !== '<') {
+      throw new InvalidReport();
+    }
+    cursor += 1;
+    const name = readName();
+    for (;;) {
+      const hadWhitespace = skipWhitespace();
+      if (xml.startsWith('/>', cursor)) {
+        cursor += 2;
+        return;
+      }
+      if (xml[cursor] === '>') {
+        cursor += 1;
+        break;
+      }
+      if (!hadWhitespace) {
+        throw new InvalidReport();
+      }
+      const attribute = /^[A-Za-z_:][\w:.-]*/.exec(xml.slice(cursor));
+      if (!attribute) {
+        throw new InvalidReport();
+      }
+      cursor += attribute[0].length;
+      skipWhitespace();
+      if (xml[cursor] !== '=') {
+        throw new InvalidReport();
+      }
+      cursor += 1;
+      skipWhitespace();
+      const quote = xml[cursor];
+      if (quote !== '"' && quote !== "'") {
+        throw new InvalidReport();
+      }
+      cursor += 1;
+      const end = xml.indexOf(quote, cursor);
+      if (end < 0 || xml.slice(cursor, end).includes('<')) {
+        throw new InvalidReport();
+      }
+      cursor = end + 1;
+    }
+    for (;;) {
+      if (cursor >= length) {
+        throw new InvalidReport();
+      }
+      if (xml.startsWith('</', cursor)) {
+        cursor += 2;
+        const closingName = readName();
+        skipWhitespace();
+        if (closingName !== name || xml[cursor] !== '>') {
+          throw new InvalidReport();
+        }
+        cursor += 1;
+        return;
+      }
+      if (xml.startsWith('<!--', cursor)) {
+        skipComment();
+      } else if (xml.startsWith('<?', cursor)) {
+        skipProcessingInstruction();
+      } else if (xml.startsWith('<![CDATA[', cursor)) {
+        const end = xml.indexOf(']]>', cursor + 9);
+        if (end < 0) {
+          throw new InvalidReport();
+        }
+        cursor = end + 3;
+      } else if (xml[cursor] === '<') {
+        parseElement();
+      } else {
+        const next = xml.indexOf('<', cursor);
+        if (next < 0) {
+          throw new InvalidReport();
+        }
+        cursor = next;
+      }
+    }
+  };
+
+  skipMisc();
+  if (cursor >= length || xml[cursor] !== '<') {
     throw new InvalidReport();
   }
+  parseElement();
+  skipMisc();
+  if (cursor !== length) {
+    throw new InvalidReport();
+  }
+}
+
+export function readTrx(file) {
+  const xml = readText(file);
+  assertWellFormedXml(xml);
   const rootMatches = [...xml.matchAll(/<TestRun\b([^>]*)>/g)];
   if (rootMatches.length !== 1) {
     throw new InvalidReport();
@@ -171,6 +307,7 @@ export function readTrx(file) {
 
 function verifyCoverage(file) {
   const xml = readText(file);
+  assertWellFormedXml(xml);
   const match = /<coverage\b([^>]*)>/.exec(xml);
   if (!match) {
     throw new InvalidReport();

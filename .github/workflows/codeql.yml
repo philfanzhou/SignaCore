@@ -37,6 +37,11 @@ jobs:
         if: matrix.language == 'csharp'
         with:
           global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            Directory.Packages.props
+            global.json
+            **/*.csproj
 
       # Commit-pinned official action; the comment records the moving major used for updates.
       - name: Initialize CodeQL

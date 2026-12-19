@@ -52,7 +52,7 @@ additional Docker Hub frontend pull. Both AWS Public ECR and Docker Hub impose a
 shared runner egress can exhaust them even when a change is correct.
 
 The final stage also runs a targeted `apt-get install --only-upgrade` of the Ubuntu `openssl` and
-`libssl3t64` packages to clear CVE-2026-84782 from the floating `aspnet:10.0` tag, of `apt` and
+`libssl3t64` packages to clear CVE-2026-84782 from the pinned `aspnet:10.0.16` tag, of `apt` and
 `libapt-pkg6.0t64` to clear CVE-2026-109518, and of `libc6` and `libc-bin` to clear
 CVE-2026-136270. Only these packages are upgraded; once the base image carries the fixed versions
 the step becomes a no-op, and the CI Trivy gate remains the independent guard.
