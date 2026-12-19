@@ -37,6 +37,11 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            Directory.Packages.props
+            global.json
+            **/*.csproj
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
@@ -82,10 +87,21 @@ jobs:
       - name: Official image recovery self-tests
         run: python3 -m unittest discover -s .github/scripts -p 'test_resolve_official_image.py' -v
 
+      - name: Integration shard gate self-tests
+        run: node --test .github/scripts/test_integration_shards.test.mjs
+
       - name: Resolve official Node image
         run: |
           node_image="$(python3 .github/scripts/resolve_official_image.py node)"
           printf 'SIGNACORE_NODE_IMAGE=%s\n' "$node_image" >> "$GITHUB_ENV"
+
+      - name: Pre-pull .NET base images
+        # Bound pulls before the build: a stalled MCR layer pull once consumed 910 seconds of the
+        # job timeout. The SDK stage keeps its floating 10.0 tag, matching the Dockerfile.
+        run: |
+          .github/scripts/docker-pull.sh \
+            mcr.microsoft.com/dotnet/sdk:10.0 \
+            mcr.microsoft.com/dotnet/aspnet:10.0.16
 
       - name: Build image
         run: bash build.sh
@@ -131,18 +147,26 @@ jobs:
             --minimum-branch-rate 0.45
 
       - name: Integration and HTTP contract tests
+        id: integration_tests
         run: |
           dotnet restore tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj
-          dotnet test tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj \
+          dotnet build tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj \
             --configuration Release \
-            --coverage \
-            --coverage-output signacore-integration.cobertura.xml \
-            --coverage-output-format cobertura \
-            --coverage-settings tests/coverage.settings.xml \
-            --report-xunit-trx \
-            --report-xunit-trx-filename signacore-integration.trx \
-            --results-directory reports \
             --no-restore
+          node .github/scripts/run_integration_shards.mjs \
+            --project tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj \
+            --shards 4 \
+            --results-directory reports \
+            --coverage-settings tests/coverage.settings.xml
+
+      - name: Verify integration shard results
+        if: ${{ !cancelled() && steps.integration_tests.outcome != 'skipped' }}
+        run: |
+          node .github/scripts/verify_integration_shards.mjs reports \
+            --shards 4 \
+            --expected-total 1568 \
+            --expected-executed 1329 \
+            --expected-skipped 239
 
       - name: Pre-pull PostgreSQL image
         run: |
@@ -594,6 +618,11 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            Directory.Packages.props
+            global.json
+            **/*.csproj
       - name: Pre-pull pinned Consul agent
         run: .github/scripts/docker-pull.sh "$CONSUL_TEST_IMAGE"
       - name: Real agent lifecycle acceptance
@@ -622,7 +651,7 @@ jobs:
 
   database-contracts:
     name: Database Contract Matrix
-    needs: build-test
+    # Runs alongside build-test; publish-container still waits for both jobs.
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -634,6 +663,11 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            Directory.Packages.props
+            global.json
+            **/*.csproj
 
       - name: OIDC result gate self-tests
         run: python3 -m unittest discover -s .github/scripts -p 'test_verify_oidc_matrix.py' -v
