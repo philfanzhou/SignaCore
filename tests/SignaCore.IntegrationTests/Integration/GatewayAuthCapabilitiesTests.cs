@@ -400,6 +400,10 @@ public sealed class GatewayAuthCapabilitiesTests : IClassFixture<IdentityServerF
         const string path = "/oauth2/session/bootstrap";
         using var forbidden = await browser.PostAsync(path, null, Ct);
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        browser.DefaultRequestHeaders.Add("Origin", "https://other.example");
+        using var crossOrigin = await browser.PostAsync(path, null, Ct);
+        Assert.Equal(HttpStatusCode.Forbidden, crossOrigin.StatusCode);
+        browser.DefaultRequestHeaders.Remove("Origin");
         browser.DefaultRequestHeaders.Add("Origin", "https://localhost");
         browser.DefaultRequestHeaders.Add("Cookie", $"__Host-sso-ticket={ticket}; __Host-sso-proof={new string('b', 64)}");
         using var refused = await browser.PostAsync(path, null, Ct);
