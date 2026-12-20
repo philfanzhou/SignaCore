@@ -164,8 +164,8 @@ jobs:
         run: |
           node .github/scripts/verify_integration_shards.mjs reports \
             --shards 4 \
-            --expected-total 1568 \
-            --expected-executed 1329 \
+            --expected-total 1570 \
+            --expected-executed 1331 \
             --expected-skipped 239
 
       - name: Pre-pull PostgreSQL image

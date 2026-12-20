@@ -34,7 +34,7 @@ classes from the built test project, and
 [`verify_integration_shards.mjs`](../../.github/scripts/verify_integration_shards.mjs) checks that
 every shard produced a passing TRX and coverage file, that no test name is duplicated across
 shards, and that the summed total/executed/skipped counts match the checked-in baseline
-(1568/1329/239). Any change to that inventory must update the baseline in the same PR after
+(1570/1331/239). Any change to that inventory must update the baseline in the same PR after
 reviewing why it changed. Run the synthetic self-tests with:
 
 ```bash
