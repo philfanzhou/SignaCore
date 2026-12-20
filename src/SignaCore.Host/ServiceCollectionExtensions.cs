@@ -440,6 +440,7 @@ public static class ServiceCollectionExtensions
 
         // ---- Token issuance pipeline shared by /api/auth/token and /oauth2/token ----
         services.AddScoped<TokenIssuance>();
+        services.AddScoped<AccessTokenDelegation>();
 
         // ---- Internal authorization_code redemption (AC-06), outside the validator factory ----
         services.AddScoped<AuthorizationCodeRedemption>();

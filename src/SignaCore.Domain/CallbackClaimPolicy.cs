@@ -34,7 +34,8 @@ public sealed class CallbackClaimPolicy
             InteractiveAccessTokenFactory.ReservedClaimTypes.Concat(
             [
                 IdentityConstants.ClaimRole,
-                IdentityConstants.ClaimPermission
+                IdentityConstants.ClaimPermission,
+                "act", "may_act"
             ]),
             StringComparer.OrdinalIgnoreCase);
 

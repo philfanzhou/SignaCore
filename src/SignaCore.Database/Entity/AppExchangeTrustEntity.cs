@@ -19,5 +19,8 @@ public sealed class AppExchangeTrustEntity
     /// <summary>Administrator who added the edge.</summary>
     public Guid? ApprovedBy { get; set; }
 
+    /// <summary>Independent approval for access-token delegation. Existing edges start disabled.</summary>
+    public bool AllowDelegation { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
 }
