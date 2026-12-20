@@ -73,7 +73,7 @@ namespace SignaCore.Database.Migrations.Sqlite.Migrations
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             // Older binaries cannot enforce source restrictions.
-            migrationBuilder.Sql("UPDATE identity_sessions SET revoked_at = CAST(strftime('%s','now') AS INTEGER) * 1000000, revocation_reason = 'Logout' WHERE browser_source_id IS NOT NULL AND revoked_at IS NULL");
+            migrationBuilder.Sql("UPDATE identity_sessions SET revoked_at = CAST(strftime('%s','now') AS INTEGER) * 1000000, revocation_reason = 'logout' WHERE browser_source_id IS NOT NULL AND revoked_at IS NULL");
             migrationBuilder.DropTable(
                 name: "browser_session_tickets");
 

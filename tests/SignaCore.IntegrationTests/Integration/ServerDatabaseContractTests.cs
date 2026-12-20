@@ -600,6 +600,7 @@ public sealed class ServerDatabaseContractTests
                         ["account_id"] = ("NO", null),
                         ["password_credential_id"] = ("YES", null),
                         ["sms_user_login_id"] = ("YES", null),
+                        ["browser_source_id"] = ("YES", null),
                         ["auth_method"] = ("NO", 50),
                         ["auth_time"] = ("NO", null),
                         ["last_seen_at"] = ("NO", null),

@@ -363,11 +363,14 @@ public sealed class GatewayAuthCapabilitiesTests : IClassFixture<IdentityServerF
 
     // ---- helpers ----
 
-    [Fact]
-    public async Task BrowserBootstrapRequiresTrustOriginAndProofAndConsumesOnlyOnce()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BrowserBootstrapRequiresTrustOriginAndProofAndConsumesOnlyOnce(bool viaSms)
     {
-        using var host = _fixture.WithTestServices(_ => { });
-        var source = await SeedAppAsync(host.Services, SmsLoginMode.Disabled, null);
+        var sender = new FakeSmsSender();
+        using var host = _fixture.CreateSmsHost(sender);
+        var source = await SeedAppAsync(host.Services, SmsLoginMode.AutoProvision, OAuthLoginSmsCodeTestSupport.ProfileKey);
         var target = await SeedAppAsync(host.Services, SmsLoginMode.Disabled, null);
         using var gateway = CreateClient(host, source.AppId, source.Secret);
         gateway.DefaultRequestHeaders.Add("X-Browser-Session", "1");
@@ -386,11 +389,17 @@ public sealed class GatewayAuthCapabilitiesTests : IClassFixture<IdentityServerF
         var proof = new string('a', 64);
         var challenge = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.ASCII.GetBytes(proof)));
-        using var result = await gateway.PostAsJsonAsync("/api/auth/token", new
-        {
-            grantType = "password", username = IdentityServerFixture.AdminUsername,
-            password = IdentityServerFixture.AdminPassword, createBrowserSession = true, browserChallenge = challenge
-        }, Ct);
+        var phone = OAuthLoginSmsCodeTestSupport.NewPhone();
+        if (viaSms)
+            await AssertSmsCodeAsync(gateway, phone, success: true, message: "Verification code sent");
+        object grant = viaSms
+            ? new { grantType = "sms", phone, code = sender.Calls.Last().Code, createBrowserSession = true, browserChallenge = challenge }
+            : new
+            {
+                grantType = "password", username = IdentityServerFixture.AdminUsername,
+                password = IdentityServerFixture.AdminPassword, createBrowserSession = true, browserChallenge = challenge
+            };
+        using var result = await gateway.PostAsJsonAsync("/api/auth/token", grant, Ct);
         var body = await result.Content.ReadFromJsonAsync<JsonElement>(Ct);
         var ticket = body.GetProperty("browserSessionTicket").GetString();
         using var browser = CreateClient(host, null, null);
@@ -417,6 +426,16 @@ public sealed class GatewayAuthCapabilitiesTests : IClassFixture<IdentityServerF
         Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
         browser.DefaultRequestHeaders.Remove("Cookie");
         browser.DefaultRequestHeaders.Add("Cookie", cookie.Split(';')[0]);
+        var session = await db.IdentitySessions.AsNoTracking().SingleAsync(s => s.BrowserSourceId == source.Id, Ct);
+        Assert.Equal(viaSms, session.SmsUserLoginId.HasValue);
+        var admissions = scope.ServiceProvider.GetRequiredService<SignaCore.Domain.Services.Sms.ISmsAdmissionService>();
+        // The trusted target admits passwords but has SMS disabled.
+        Assert.Equal(!viaSms, await SignaCore.Host.Services.InteractiveSessionAuthMethodRules.AdmitsAsync(
+            db, admissions, session, client, Ct));
+        Assert.False(await SignaCore.Host.Services.BrowserSessionBootstrap.AllowedAsync(db, source.Id, source.Id, Ct));
+        await db.BrowserSessionTrusts.Where(t => t.SourceId == source.Id).ExecuteDeleteAsync(Ct);
+        Assert.False(await SignaCore.Host.Services.InteractiveSessionAuthMethodRules.AdmitsAsync(
+            db, admissions, session, client, Ct));
         using var logout = await browser.PostAsync(path + "/logout", null, Ct);
         Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
         Assert.NotNull((await db.IdentitySessions.AsNoTracking().SingleAsync(s => s.BrowserSourceId == source.Id, Ct)).RevokedAt);
