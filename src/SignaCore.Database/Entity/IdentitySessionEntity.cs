@@ -9,6 +9,8 @@ namespace SignaCore.Database.Entity;
 /// </summary>
 public class IdentitySessionEntity
 {
+    public Guid? BrowserSourceId { get; set; }
+
     /// <summary>
     /// The opaque session id. Every creation generates a fresh id and an id is never reused. It
     /// is a public row id in the database, but it never appears in SignaCore logs, metrics,

@@ -18,6 +18,8 @@ public class IdentityDbContext : DbContext, IServiceDbContext
     {
     }
 
+    public DbSet<BrowserSessionTrust> BrowserSessionTrusts => Set<BrowserSessionTrust>();
+    public DbSet<BrowserSessionTicket> BrowserSessionTickets => Set<BrowserSessionTicket>();
     public DbSet<AccountEntity> Accounts => Set<AccountEntity>();
     public DbSet<PasswordCredentialEntity> PasswordCredentials => Set<PasswordCredentialEntity>();
     public DbSet<UserLoginEntity> UserLogins => Set<UserLoginEntity>();
@@ -63,6 +65,31 @@ public class IdentityDbContext : DbContext, IServiceDbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+
+        modelBuilder.Entity<IdentitySessionEntity>().Property(x => x.BrowserSourceId)
+            .HasColumnName("browser_source_id");
+        modelBuilder.Entity<BrowserSessionTrust>(entity =>
+        {
+            entity.ToTable("browser_session_trusts");
+            entity.HasKey(x => new { x.SourceId, x.TargetId });
+            entity.Property(x => x.SourceId).HasColumnName("source_id");
+            entity.Property(x => x.TargetId).HasColumnName("target_id");
+            entity.HasOne<AppRegistrationEntity>().WithMany().HasForeignKey(x => x.SourceId);
+            entity.HasOne<AppRegistrationEntity>().WithMany().HasForeignKey(x => x.TargetId);
+        });
+        modelBuilder.Entity<BrowserSessionTicket>(entity =>
+        {
+            entity.ToTable("browser_session_tickets");
+            entity.HasKey(x => x.Digest);
+            entity.Property(x => x.Digest).HasColumnName("digest").HasMaxLength(64);
+            entity.Property(x => x.Challenge).HasColumnName("challenge").HasMaxLength(64);
+            entity.Property(x => x.SourceId).HasColumnName("source_id");
+            entity.Property(x => x.AccountId).HasColumnName("account_id");
+            entity.Property(x => x.CredentialId).HasColumnName("credential_id");
+            entity.Property(x => x.Sms).HasColumnName("sms");
+            ConfigureInstant(entity.Property(x => x.AuthTime).HasColumnName("auth_time"));
+            entity.HasIndex(x => x.AuthTime);
+        });
 
         modelBuilder.Entity<AccountEntity>(entity =>
         {

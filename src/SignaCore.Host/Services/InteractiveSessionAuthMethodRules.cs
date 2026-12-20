@@ -23,11 +23,18 @@ internal static class InteractiveSessionAuthMethodRules
     /// existing account check.
     /// </summary>
     public static async Task<bool> AdmitsAsync(
+        IdentityDbContext dbContext,
         ISmsAdmissionService smsAdmissions,
         IdentitySessionEntity session,
         AppRegistrationEntity application,
         CancellationToken cancellationToken)
     {
+        if (session.BrowserSourceId is Guid source &&
+            !await BrowserSessionBootstrap.AllowedAsync(dbContext, source, application.Id, cancellationToken))
+        {
+            return false;
+        }
+
         if (string.Equals(session.AuthMethod, IdentityConstants.AuthMethodPassword, StringComparison.Ordinal))
         {
             return true;

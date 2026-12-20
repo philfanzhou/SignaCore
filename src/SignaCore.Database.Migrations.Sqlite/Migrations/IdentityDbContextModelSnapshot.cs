@@ -789,6 +789,63 @@ namespace SignaCore.Database.Migrations.Sqlite.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SignaCore.Database.Entity.BrowserSessionTicket", b =>
+                {
+                    b.Property<string>("Digest")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("digest");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("account_id");
+
+                    b.Property<long>("AuthTime")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("auth_time");
+
+                    b.Property<string>("Challenge")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("challenge");
+
+                    b.Property<Guid>("CredentialId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("credential_id");
+
+                    b.Property<bool>("Sms")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("sms");
+
+                    b.Property<Guid>("SourceId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("source_id");
+
+                    b.HasKey("Digest");
+
+                    b.HasIndex("AuthTime");
+
+                    b.ToTable("browser_session_tickets", (string)null);
+                });
+
+            modelBuilder.Entity("SignaCore.Database.Entity.BrowserSessionTrust", b =>
+                {
+                    b.Property<Guid>("SourceId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("source_id");
+
+                    b.Property<Guid>("TargetId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("target_id");
+
+                    b.HasKey("SourceId", "TargetId");
+
+                    b.HasIndex("TargetId");
+
+                    b.ToTable("browser_session_trusts", (string)null);
+                });
+
             modelBuilder.Entity("SignaCore.Database.Entity.IdentitySessionEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -813,6 +870,10 @@ namespace SignaCore.Database.Migrations.Sqlite.Migrations
                     b.Property<long>("AuthTime")
                         .HasColumnType("INTEGER")
                         .HasColumnName("auth_time");
+
+                    b.Property<Guid?>("BrowserSourceId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("browser_source_id");
 
                     b.Property<long>("IdleExpiresAt")
                         .HasColumnType("INTEGER")
@@ -1624,6 +1685,21 @@ namespace SignaCore.Database.Migrations.Sqlite.Migrations
                         .WithMany()
                         .HasForeignKey("AppRegistrationId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SignaCore.Database.Entity.BrowserSessionTrust", b =>
+                {
+                    b.HasOne("SignaCore.Database.Entity.AppRegistrationEntity", null)
+                        .WithMany()
+                        .HasForeignKey("SourceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SignaCore.Database.Entity.AppRegistrationEntity", null)
+                        .WithMany()
+                        .HasForeignKey("TargetId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

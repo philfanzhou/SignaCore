@@ -305,7 +305,7 @@ public sealed class AuthorizationCodeRedemption(
 
         // EV-38: an Sms session redeems only while this application currently admits its SMS
         // identity; the code stays unconsumed and no family or replay audit is written.
-        if (!await InteractiveSessionAuthMethodRules.AdmitsAsync(
+        if (!await InteractiveSessionAuthMethodRules.AdmitsAsync(dbContext,
                 smsAdmissions, session, app, cancellationToken))
         {
             return InvalidGrant();
@@ -516,7 +516,7 @@ public sealed class AuthorizationCodeRedemption(
 
             // EV-38: the authoritative SMS admission recheck against the re-read application, so
             // an admission revoked after the precheck still leaves the code unconsumed.
-            if (!await InteractiveSessionAuthMethodRules.AdmitsAsync(
+            if (!await InteractiveSessionAuthMethodRules.AdmitsAsync(dbContext,
                     smsAdmissions, lockedSession, currentApplication, operationToken))
             {
                 await transaction.RollbackAsync(operationToken);

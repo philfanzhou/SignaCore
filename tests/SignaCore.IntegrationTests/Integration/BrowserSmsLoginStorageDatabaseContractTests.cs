@@ -227,6 +227,8 @@ public sealed class BrowserSmsLoginStorageDatabaseContractTests
         await using (var db = fixture.Context())
         {
             var store = new IdentitySessionStore(new IdentitySessionRepository(db), new EfCoreUnitOfWork(db));
+            // The current store maps columns introduced after this historical migration.
+            await db.Database.MigrateAsync(Ct);
             var now = seed.SessionAuthTime.AddMinutes(5);
             var lookup = await store.GetAsync(seed.ReferencedSessionId, now, Ct);
             Assert.Equal(IdentitySessionState.Active, lookup.State);
@@ -271,8 +273,15 @@ public sealed class BrowserSmsLoginStorageDatabaseContractTests
             // A counted continuation does not block Down: the count column rolls back freely.
             Assert.Equal(1, await db.Database.ExecuteSqlRawAsync(
                 "UPDATE authorization_requests SET sms_code_send_count = 3", Ct));
-            var store = new IdentitySessionStore(new IdentitySessionRepository(db), new EfCoreUnitOfWork(db));
-            smsSessionId = (await store.CreateSmsAsync(identities.AccountId, identities.SmsLoginId, Instant, Ct)).Id;
+            // Keep this Down test on the exact historical schema, independent of newer EF mappings.
+            smsSessionId = Guid.NewGuid();
+            Assert.Equal(1, await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO identity_sessions
+                    (id, account_id, sms_user_login_id, auth_method, auth_time, last_seen_at, idle_expires_at, absolute_expires_at)
+                SELECT {smsSessionId}, {identities.AccountId}, {identities.SmsLoginId}, 'Sms',
+                       auth_time, last_seen_at, idle_expires_at, absolute_expires_at
+                FROM identity_sessions WHERE id = {seed.ReferencedSessionId}
+                """, Ct));
         }
 
         // Gate state 1: an Sms session exists — Down fails and changes nothing.

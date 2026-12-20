@@ -363,6 +363,61 @@ public sealed class GatewayAuthCapabilitiesTests : IClassFixture<IdentityServerF
 
     // ---- helpers ----
 
+    [Fact]
+    public async Task BrowserBootstrapRequiresTrustOriginAndProofAndConsumesOnlyOnce()
+    {
+        using var host = _fixture.WithTestServices(_ => { });
+        var source = await SeedAppAsync(host.Services, SmsLoginMode.Disabled, null);
+        var target = await SeedAppAsync(host.Services, SmsLoginMode.Disabled, null);
+        using var gateway = CreateClient(host, source.AppId, source.Secret);
+        gateway.DefaultRequestHeaders.Add("X-Browser-Session", "1");
+        using var unavailable = await gateway.GetAsync(Route, Ct);
+        Assert.False(unavailable.Headers.Contains("X-Browser-Session"));
+
+        using var scope = host.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
+        var client = await db.AppRegistrations.SingleAsync(x => x.Id == target.Id, Ct);
+        client.AllowAuthorizationCode = true;
+        db.BrowserSessionTrusts.Add(new() { SourceId = source.Id, TargetId = target.Id });
+        await db.SaveChangesAsync(Ct);
+        using var enabled = await gateway.GetAsync(Route, Ct);
+        Assert.True(enabled.Headers.Contains("X-Browser-Session"));
+
+        var proof = new string('a', 64);
+        var challenge = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.ASCII.GetBytes(proof)));
+        using var result = await gateway.PostAsJsonAsync("/api/auth/token", new
+        {
+            grantType = "password", username = IdentityServerFixture.AdminUsername,
+            password = IdentityServerFixture.AdminPassword, createBrowserSession = true, browserChallenge = challenge
+        }, Ct);
+        var body = await result.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        var ticket = body.GetProperty("browserSessionTicket").GetString();
+        using var browser = CreateClient(host, null, null);
+        var settings = scope.ServiceProvider.GetRequiredService<JwtOptions>();
+        settings.Issuer = "https://localhost";
+        browser.DefaultRequestHeaders.Add("X-Browser-Session", "1");
+        const string path = "/oauth2/session/bootstrap";
+        using var forbidden = await browser.PostAsync(path, null, Ct);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        browser.DefaultRequestHeaders.Add("Origin", "https://localhost");
+        browser.DefaultRequestHeaders.Add("Cookie", $"__Host-sso-ticket={ticket}; __Host-sso-proof={new string('b', 64)}");
+        using var refused = await browser.PostAsync(path, null, Ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        browser.DefaultRequestHeaders.Remove("Cookie");
+        browser.DefaultRequestHeaders.Add("Cookie", $"__Host-sso-ticket={ticket}; __Host-sso-proof={proof}");
+        using var accepted = await browser.PostAsync(path, null, Ct);
+        Assert.Equal(HttpStatusCode.NoContent, accepted.StatusCode);
+        var cookie = accepted.Headers.GetValues("Set-Cookie").Single(v => v.StartsWith("__Host-signacore_identity="));
+        using var replay = await browser.PostAsync(path, null, Ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
+        browser.DefaultRequestHeaders.Remove("Cookie");
+        browser.DefaultRequestHeaders.Add("Cookie", cookie.Split(';')[0]);
+        using var logout = await browser.PostAsync(path + "/logout", null, Ct);
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        Assert.NotNull((await db.IdentitySessions.AsNoTracking().SingleAsync(s => s.BrowserSourceId == source.Id, Ct)).RevokedAt);
+    }
+
     private sealed record SeededApp(Guid Id, string AppId, string Secret);
 
     private static async Task<SeededApp> SeedAppAsync(

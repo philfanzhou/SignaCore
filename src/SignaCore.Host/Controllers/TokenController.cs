@@ -69,8 +69,17 @@ public class TokenController : ControllerBase
             });
         }
 
+        string? ticket = null;
+        if (request.CreateBrowserSession)
+        {
+            Response.Headers.CacheControl = "no-store";
+            ticket = await HttpContext.RequestServices.GetRequiredService<BrowserSessionBootstrap>()
+                .IssueAsync(app.Id, request, outcome, cancellationToken);
+        }
+
         return Ok(new TokenResponse
         {
+            BrowserSessionTicket = ticket,
             Success = true,
             Message = "Login successful",
             AccessToken = outcome.AccessToken,
