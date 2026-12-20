@@ -40,6 +40,7 @@ public sealed partial class OAuthLogoutTests
     [Fact]
     public async Task StandardEnd_WithAValidHintAndMatchingCookie_RevokesTheSessionAndRedirects()
     {
+        await SeedLogoutAppAsync();
         using var host = CreateLogoutHost();
         var (accountId, sessionId, cookieValue) = await LoginAndCaptureSessionAsync(host);
         var familyRootId = await SeedInteractiveFamilyAsync(accountId, sessionId);
@@ -94,6 +95,7 @@ public sealed partial class OAuthLogoutTests
     [Fact]
     public async Task StandardEnd_WithoutAPostLogoutUri_RendersTheLocalCompletionPage()
     {
+        await SeedLogoutAppAsync();
         using var host = CreateLogoutHost();
         var (accountId, sessionId, cookieValue) = await LoginAndCaptureSessionAsync(host);
         using var http = host.CreateClient(new WebApplicationFactoryClientOptions
@@ -122,6 +124,7 @@ public sealed partial class OAuthLogoutTests
     {
         // EV-07 carried over unchanged: a missing or foreign cookie consumes the staged request
         // and changes no session, family, or code state — but the committed answer still redirects.
+        await SeedLogoutAppAsync();
         using var host = CreateLogoutHost();
         var (accountId, sessionId, _) = await LoginAndCaptureSessionAsync(host);
         var familyRootId = await SeedInteractiveFamilyAsync(accountId, sessionId);
@@ -186,6 +189,7 @@ public sealed partial class OAuthLogoutTests
         // sign out long after the idle or absolute deadline. EV-06 keys on the matching cookie and
         // the existing session row, not on a live session: the expired session is still revoked
         // with reason logout and its family ends in the same committed unit.
+        await SeedLogoutAppAsync();
         using var host = CreateLogoutHost();
         var (accountId, sessionId, cookieValue) = await LoginAndCaptureSessionAsync(host);
         var familyRootId = await SeedInteractiveFamilyAsync(accountId, sessionId);
@@ -222,6 +226,7 @@ public sealed partial class OAuthLogoutTests
         // EV-07 carried over to the expired state: without the browser's cookie the staged request
         // is consumed and nothing is revoked. The offline family then ends only with an explicit
         // revocation or its own deadline, which is the residual window ADR 0011 records.
+        await SeedLogoutAppAsync();
         using var host = CreateLogoutHost();
         var (accountId, sessionId, _) = await LoginAndCaptureSessionAsync(host);
         var familyRootId = await SeedInteractiveFamilyAsync(accountId, sessionId);
@@ -262,6 +267,7 @@ public sealed partial class OAuthLogoutTests
     [InlineData("not-a-jwt")]
     public async Task StandardEnd_WithAnInvalidHint_AnswersOneLocal400AndWritesNothing(string variant)
     {
+        await SeedLogoutAppAsync();
         using var host = CreateLogoutHost();
         var (accountId, sessionId, cookieValue) = await LoginAndCaptureSessionAsync(host);
         using var http = host.CreateClient(new WebApplicationFactoryClientOptions
@@ -294,6 +300,7 @@ public sealed partial class OAuthLogoutTests
     [InlineData("https://other.test/logged-out")]
     public async Task StandardEnd_WithAnUnregisteredPostLogoutUri_IsRejectedLocally(string uri)
     {
+        await SeedLogoutAppAsync();
         using var host = CreateLogoutHost();
         var (accountId, sessionId, cookieValue) = await LoginAndCaptureSessionAsync(host);
         using var http = host.CreateClient(new WebApplicationFactoryClientOptions
