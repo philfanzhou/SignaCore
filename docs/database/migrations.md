@@ -109,3 +109,7 @@ Locking:
 ## Rename note
 
 Existing migration IDs and table names are unchanged. The new assemblies contain the same migration lineage under the `SignaCore` namespace, so an existing database remains compatible when the connection string is retained.
+
+## ApproveAccessTokenDelegation
+
+The PostgreSQL and SQLite migrations add a non-null allow_delegation column with a false default on app_exchange_trusts. No existing source is granted access-token delegation. Revoke before downgrade to avoid losing the approval history in the active table. See [ADR 0012](../adr/0012-access-token-delegation.md).

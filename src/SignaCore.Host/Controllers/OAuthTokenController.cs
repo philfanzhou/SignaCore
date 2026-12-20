@@ -127,6 +127,30 @@ public sealed class OAuthTokenController : ControllerBase
             }
         }
 
+        if (form["grant_type"].ToString() == AccessTokenDelegation.Grant)
+        {
+            Response.Headers.CacheControl = "no-store";
+            Response.Headers.Pragma = "no-cache";
+            var exchange = HttpContext.RequestServices.GetRequiredService<AccessTokenDelegation>();
+            if (!exchange.Enabled)
+                return Error(OAuthErrorCodes.UnsupportedGrantType, "Token exchange is disabled.");
+            if (!HasUsableBasicCredentials() || !AccessTokenDelegation.ValidForm(form))
+                return Error(OAuthErrorCodes.InvalidRequest, "Invalid token exchange parameters.");
+            var issued = await exchange.IssueAsync(app, form["subject_token"].ToString(),
+                form["audience"].ToString(), cancellationToken);
+            if (issued is null)
+                return FinishToken(AuthMetrics.OidcMetricEndpoints.Token,
+                    Error(OAuthErrorCodes.InvalidGrant, "Delegation denied."), app.AppId, stopwatch);
+            return FinishToken(AuthMetrics.OidcMetricEndpoints.Token, Ok(new
+            {
+                access_token = issued.Token,
+                issued_token_type = AccessTokenDelegation.AccessToken,
+                token_type = "Bearer",
+                expires_in = issued.Lifetime,
+                scope = issued.Scope
+            }), app.AppId, stopwatch, "success");
+        }
+
         var wireGrantType = form["grant_type"].ToString();
         if (string.IsNullOrWhiteSpace(wireGrantType))
         {

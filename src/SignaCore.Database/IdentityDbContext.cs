@@ -355,6 +355,7 @@ public class IdentityDbContext : DbContext, IServiceDbContext
             entity.Property(e => e.Id).HasColumnName("id");
             entity.Property(e => e.AppRegistrationId).HasColumnName("app_registration_id");
             entity.Property(e => e.SourceAppRegistrationId).HasColumnName("source_app_registration_id");
+            entity.Property(e => e.AllowDelegation).HasColumnName("allow_delegation").HasDefaultValue(false);
             entity.Property(e => e.ApprovedBy).HasColumnName("approved_by");
             ConfigureInstant(entity.Property(e => e.CreatedAt).HasColumnName("created_at"));
             entity.HasIndex(e => new { e.AppRegistrationId, e.SourceAppRegistrationId }).IsUnique();

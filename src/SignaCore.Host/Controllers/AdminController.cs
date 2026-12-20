@@ -1345,6 +1345,31 @@ public class AdminController : ControllerBase
             trust.CreatedAt.ToUnixTimeSeconds()));
     }
 
+    [HttpPut("apps/{appId}/exchange-trusts/{sourceAppId}/delegation")]
+    [Authorize(Policy = "AdminSession")]
+    public async Task<IActionResult> SetDelegation(
+        string appId, string sourceAppId, [FromBody] bool enabled,
+        [FromServices] IAppRegistrationRepository apps,
+        [FromServices] IdentityDbContext database,
+        [FromServices] IManagementAuditWriter auditWriter,
+        [FromServices] IUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+    {
+        var target = await apps.GetByAppIdAsync(appId, cancellationToken);
+        var source = await apps.GetByAppIdAsync(sourceAppId, cancellationToken);
+        if (target == null || source == null) return NotFound();
+        var edge = await database.AppExchangeTrusts.SingleOrDefaultAsync(
+            t => t.AppRegistrationId == target.Id && t.SourceAppRegistrationId == source.Id, cancellationToken);
+        if (edge == null) return NotFound();
+        edge.AllowDelegation = enabled;
+        await AuditAdminAsync(auditWriter,
+            enabled ? "app_delegation_approved" : "app_delegation_revoked",
+            "AppRegistration", target.AppId, $"Access token delegation from {source.AppId}: {enabled}",
+            cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return Ok(new { enabled = edge.AllowDelegation });
+    }
+
     /// <summary>
     /// DELETE /api/admin/apps/{appId}/exchange-trusts/{sourceAppId} — revokes a trust edge.
     /// Sessions already exchanged through the edge do not end: they are bound to this application
