@@ -84,7 +84,7 @@ public sealed class AccessTokenDelegation(
         try { claims = await callbacks.FetchExternalClaimsAsync(callback.AbsoluteUri, subject, ct); }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
-            logger.LogWarning("Delegation callback unavailable for {Target}", audience);
+            logger.LogWarning("Delegation callback unavailable for {Target}", rule.Target);
             return null;
         }
         if (!claims.Any(c => c.Type == IdentityConstants.ClaimRole && c.Value == rule.Role)) return null;
@@ -101,7 +101,7 @@ public sealed class AccessTokenDelegation(
         };
         var header = new JwtHeader(new SigningCredentials(keys.GetCurrentKey(), SecurityAlgorithms.RsaSha256))
             { ["typ"] = JwtTokenService.AccessTokenType };
-        logger.LogInformation("Delegation granted from {Source} to {Target}", source.AppId, audience);
+        logger.LogInformation("Delegation granted from {Source} to {Target}", rule.Source, rule.Target);
         return new(handler.WriteToken(new JwtSecurityToken(header, payload)), lifetime, scope);
     }
 }
