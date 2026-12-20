@@ -264,7 +264,7 @@ public sealed class OidcUserInfo(
 
         // EV-38: an Sms session is live for this application only while the application
         // currently admits its SMS identity; the read writes nothing either way.
-        if (!await InteractiveSessionAuthMethodRules.AdmitsAsync(
+        if (!await InteractiveSessionAuthMethodRules.AdmitsAsync(dbContext,
                 smsAdmissions, session, application, cancellationToken))
         {
             return Fail(OidcUserInfoRejection.InvalidToken, "sms_admission");

@@ -313,7 +313,9 @@ public sealed class TokenIssuance
             displayName,
             authMethod,
             roles,
-            permissions);
+            permissions,
+            validationResult.PasswordCredentialId,
+            validationResult.SmsUserLoginId);
 
         Task StageLoginStateAsync(CancellationToken stageCancellationToken) => _accountLoginInfoService.UpdateAsync(
             account, request.ClientIp, validationResult.AuthMethod ?? request.GrantType, stageCancellationToken);
@@ -550,6 +552,9 @@ public sealed class TokenIssuanceOutcome
 
     public AccountEntity? Account { get; private init; }
 
+    internal Guid? PasswordCredentialId { get; private init; }
+    internal Guid? SmsUserLoginId { get; private init; }
+
     public string? DisplayName { get; private init; }
 
     public string? AuthMethod { get; private init; }
@@ -574,9 +579,13 @@ public sealed class TokenIssuanceOutcome
         string? displayName,
         string authMethod,
         IReadOnlyList<string> roles,
-        IReadOnlyList<string> permissions) => new()
+        IReadOnlyList<string> permissions,
+        Guid? passwordCredentialId = null,
+        Guid? smsUserLoginId = null) => new()
         {
             IsSuccess = true,
+            PasswordCredentialId = passwordCredentialId,
+            SmsUserLoginId = smsUserLoginId,
             AccessToken = accessToken,
             RefreshToken = refreshToken,
             ExpiresIn = expiresIn,

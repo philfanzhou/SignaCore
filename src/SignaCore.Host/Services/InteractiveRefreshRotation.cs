@@ -542,7 +542,7 @@ public sealed class InteractiveRefreshRotation(
             // EV-38: an Sms session refreshes only while this application currently admits its
             // SMS identity. Only this application's family is revoked; the session stays live, and
             // a later restored admission never revives the revoked family.
-            if (!await InteractiveSessionAuthMethodRules.AdmitsAsync(
+            if (!await InteractiveSessionAuthMethodRules.AdmitsAsync(dbContext,
                     smsAdmissions, lockedSession, currentApplication, operationToken))
             {
                 return await CommitFamilyRevocationAsync(

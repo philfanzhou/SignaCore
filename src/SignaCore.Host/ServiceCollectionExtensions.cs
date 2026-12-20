@@ -639,6 +639,7 @@ public static class ServiceCollectionExtensions
                 };
             });
         services.AddSingleton<IAuthorizationHandler, IdentitySessionHandler>();
+        services.AddScoped<BrowserSessionBootstrap>();
         services.AddScoped<IIdentitySessionCookieReader, IdentitySessionCookieReader>();
         services.AddAuthorizationBuilder()
             .AddPolicy(GatewayAppAuthenticationDefaults.Policy, policy =>

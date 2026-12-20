@@ -56,6 +56,7 @@ public sealed class IdentitySessionDatabaseContractTests
                 ("account_id", "TEXT", true),
                 ("auth_method", "TEXT", true),
                 ("auth_time", "INTEGER", true),
+                ("browser_source_id", "TEXT", false),
                 ("id", "TEXT", true),
                 ("idle_expires_at", "INTEGER", true),
                 ("last_seen_at", "INTEGER", true),

@@ -19,6 +19,8 @@ public static class LegacyAuthResponseCodes
 /// </summary>
 public sealed class TokenRequest
 {
+    public bool CreateBrowserSession { get; set; }
+    public string? BrowserChallenge { get; set; }
     public string GrantType { get; set; } = string.Empty;
     public string? Username { get; set; }
     public string? Password { get; set; }
@@ -32,6 +34,9 @@ public sealed class TokenRequest
 /// </summary>
 public sealed class TokenResponse
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BrowserSessionTicket { get; set; }
+
     public bool Success { get; set; }
     public string Message { get; set; } = string.Empty;
     public string AccessToken { get; set; } = string.Empty;

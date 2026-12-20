@@ -106,7 +106,7 @@ public sealed class OidcAuthorizationSessionReuse(
 
             // EV-38: an Sms session is usable here only while this application currently admits
             // its SMS identity. The read is live and write-free; other applications are unaffected.
-            if (!await InteractiveSessionAuthMethodRules.AdmitsAsync(
+            if (!await InteractiveSessionAuthMethodRules.AdmitsAsync(dbContext,
                     smsAdmissions, session, application, operationToken))
             {
                 return await AbortAsync(transaction, operationToken);

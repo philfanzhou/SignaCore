@@ -113,3 +113,7 @@ Existing migration IDs and table names are unchanged. The new assemblies contain
 ## ApproveAccessTokenDelegation
 
 The PostgreSQL and SQLite migrations add a non-null allow_delegation column with a false default on app_exchange_trusts. No existing source is granted access-token delegation. Revoke before downgrade to avoid losing the approval history in the active table. See [ADR 0012](../adr/0012-access-token-delegation.md).
+
+## BrowserSessionBootstrap
+
+Both providers add a nullable identity_sessions.browser_source_id and two tables for directed browser_session_trusts and single-use browser_session_tickets. Existing hosted sessions have no source restriction. No trust is seeded. Stop old writers before enabling any trust. Before rolling back binaries, disable the feature, revoke all sessions with a non-null browser_source_id and clear pending tickets. The Down migration also revokes these sessions before dropping the source column. Back up the database before migration.
