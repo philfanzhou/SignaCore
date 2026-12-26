@@ -25,6 +25,23 @@ public class UserQueryServiceTests : IDisposable
         _dbContext.Dispose();
     }
 
+    [Fact]
+    public async Task EqualCreationTimesHaveDisjointPagesAndBatchReadsKeepRequestOrderAsync()
+    {
+        var accounts = Enumerable.Range(0, 6).Select(_ => SeedAccount()).OrderBy(a => a.Id).ToArray();
+        var time = DateTimeOffset.UtcNow;
+        foreach (var account in accounts) account.CreatedAt = time;
+        await _dbContext.SaveChangesAsync();
+        _dbContext.ChangeTracker.Clear();
+
+        var first = await _service.SearchUsersAsync(null, null, 1, 3);
+        var second = await _service.SearchUsersAsync(null, null, 2, 3);
+        Assert.Equal(accounts.Select(a => a.Id.ToString()), first.Users.Concat(second.Users).Select(u => u.UserId));
+        var reversed = accounts.Reverse().Select(a => a.Id.ToString()).ToList();
+        Assert.Equal(reversed, (await _service.GetUsersByIdsAsync(reversed)).Select(u => u.UserId));
+        Assert.Empty(_dbContext.ChangeTracker.Entries());
+    }
+
     private AccountEntity SeedAccount(string? nickname = null, string? remark = null, bool isActive = true)
     {
         var account = new AccountEntity
