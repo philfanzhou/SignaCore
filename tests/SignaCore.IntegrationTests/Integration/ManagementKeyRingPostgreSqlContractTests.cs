@@ -319,6 +319,61 @@ public sealed class ManagementKeyRingPostgreSqlContractTests
         return issued.SetupCode!.Reveal();
     }
 
+    [Fact]
+    public async Task LostRoot_FreshHostKeepsAdministratorButRetiresSigningKeyAndSession()
+    {
+        await using var container = await StartContainerAsync();
+        await VerifyRestoredHostAsync(ContainerDatabaseOptions(container));
+    }
+
+    internal static async Task VerifyRestoredHostAsync(DatabaseOptions database)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var original = new TemporaryDirectory();
+        using var restored = new TemporaryDirectory();
+        var path = await InstallationTestSupport.PrepareCompletedInstallationAsync(
+            original.Path, database, RootSecret, AdminUsername, AdminPassword,
+            new Dictionary<string, string>
+            {
+                [SystemSettingKeys.PublicBaseUrl] = PublicBaseUrl,
+                [SystemSettingKeys.JwtIssuer] = PublicBaseUrl,
+                [SystemSettingKeys.ConsulToken] = CanarySecret
+            }, ct);
+        var options = new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") };
+        string oldKeyId;
+        string oldCookie;
+        using (var first = CreateHostFactory(path))
+        {
+            using var client = first.CreateClient(options);
+            oldCookie = await LoginForCookieAsync(client);
+            oldKeyId = first.Services.GetRequiredService<IKeyManager>().GetCurrentKey().KeyId;
+        }
+        File.Delete(path);
+        Directory.CreateDirectory(restored.Path);
+        var plan = await KeyRecoveryCommand.RecoverAsync(database, restored.Path, null);
+        await KeyRecoveryCommand.RecoverAsync(database, restored.Path, plan);
+        var bootstrap = Path.Combine(restored.Path, "signacore.bootstrap.json");
+        string newKeyId;
+        using (var recovered = CreateHostFactory(bootstrap))
+        {
+            using var client = recovered.CreateClient(options);
+            var keys = recovered.Services.GetRequiredService<IKeyManager>();
+            newKeyId = keys.GetCurrentKey().KeyId;
+            Assert.NotEqual(oldKeyId, newKeyId);
+            Assert.DoesNotContain(keys.GetValidationKeys(), key => key.KeyId == oldKeyId);
+            using var request = new HttpRequestMessage(HttpMethod.Get, SessionRoot + "/session");
+            request.Headers.TryAddWithoutValidation("Cookie", oldCookie);
+            using var session = await client.SendAsync(request, ct);
+            Assert.Equal(HttpStatusCode.Unauthorized, session.StatusCode);
+            Assert.Contains("management.session.expired", await session.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+            await LoginForCookieAsync(client);
+        }
+        using var restarted = CreateHostFactory(bootstrap);
+        using var second = restarted.CreateClient(options);
+        Assert.Equal(newKeyId, restarted.Services.GetRequiredService<IKeyManager>().GetCurrentKey().KeyId);
+        await LoginForCookieAsync(second);
+    }
+
     private static async Task<string> LoginForCookieAsync(HttpClient client)
     {
         using var login = new HttpRequestMessage(HttpMethod.Post, SessionRoot + "/session/login")

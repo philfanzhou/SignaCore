@@ -22,6 +22,12 @@ using SignaCore.Host.Startup;
 using SignaCore.Host.Telemetry;
 using SignaCore.Host;
 
+// Disaster recovery is an offline operation. Never compose a web host or run migrations here.
+if (args.Any(arg => arg.StartsWith("--recover-keys", StringComparison.OrdinalIgnoreCase)))
+{
+    return await KeyRecoveryCommand.RunAsync(args);
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 using var bootstrapLoggerFactory = LoggerFactory.Create(logging =>

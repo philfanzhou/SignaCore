@@ -164,9 +164,9 @@ jobs:
         run: |
           node .github/scripts/verify_integration_shards.mjs reports \
             --shards 4 \
-            --expected-total 1570 \
+            --expected-total 1571 \
             --expected-executed 1331 \
-            --expected-skipped 239
+            --expected-skipped 240
 
       - name: Pre-pull PostgreSQL image
         run: |
@@ -682,11 +682,11 @@ jobs:
           dotnet restore tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj
           # This job owns every test gated on RUN_SIGNACORE_DATABASE_CONTRACTS: a gated class the
           # filter misses silently loses its PostgreSQL coverage to the local-only skip. Most gated
-          # classes match the DatabaseContractTests suffix; the adoption and migration-gate suites
+          # classes match the DatabaseContractTests suffix. The key ring, adoption and migration-gate suites
           # keep their own names, so they are listed explicitly alongside the suffix clause.
           dotnet test tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj \
             --configuration Release \
-            --filter 'FullyQualifiedName~DatabaseContractTests|FullyQualifiedName~ServiceMantleInstallationAdoptionTests|FullyQualifiedName~ServiceMantleMigrationGateTests' \
+            --filter 'FullyQualifiedName~DatabaseContractTests|FullyQualifiedName~ServiceMantleInstallationAdoptionTests|FullyQualifiedName~ServiceMantleMigrationGateTests|FullyQualifiedName~ManagementKeyRingPostgreSqlContractTests' \
             --report-xunit-trx \
             --report-xunit-trx-filename signacore-database-contracts.trx \
             --output Detailed \

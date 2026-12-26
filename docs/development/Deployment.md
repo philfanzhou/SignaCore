@@ -1,5 +1,7 @@
 # Deployment
 
+For a restored database without the original root key, follow [offline disaster recovery](DisasterRecovery.md).
+
 Identity and antiforgery cookies are selected by the trusted effective request scheme, following
 the canonical
 [PS-18 / PS-19 contract](../oidc/CanonicalSemanticModel.md#plain-http-cookie-carrier-ps-18--ps-19).
