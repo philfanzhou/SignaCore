@@ -33,8 +33,11 @@ A push to `main` runs the verification jobs. Publishing runs on release tags.
 | --- | --- |
 | `build-test` | The solution builds, unit and integration tests pass, and the container image passes scanning and smoke tests. |
 | `database-contracts` | The PostgreSQL/SQLite contract matrix passes. |
-| `container-platforms` | The image builds for AMD64 and ARM64. |
-| `publish-container` | The image is pullable from GHCR and its digest is recorded. |
+| `publish-container` | Builds the image for AMD64 and ARM64, publishes it to GHCR, and records its digest. |
+
+The publish job reads and writes a shared BuildKit cache at
+`ghcr.io/philfanzhou/signacore:buildcache`. An Actions cache is scoped to one ref, so a release
+tag could not restore what the previous tag exported.
 
 If image publishing succeeds and GitHub Release creation fails, rerun the workflow for the same
 tag to finish creating the release. An existing GitHub Release keeps its notes on a rerun. To

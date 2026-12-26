@@ -707,51 +707,12 @@ jobs:
           path: reports/
           if-no-files-found: ignore
 
-  container-platforms:
-    name: Build AMD64 and ARM64 images
-    # The multi-platform build exists for the release tag that will publish it: it validates both
-    # target platforms and warms the BuildKit cache publish-container reads. CI-only builds never
-    # publish, and a non-tag push stops before this job.
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      # Without NODE_IMAGE the Dockerfile default is an unpinned anonymous ECR reference, and ECR
-      # rate-limits (429) shared runner IPs for hours. Resolve the verified digest with the Docker
-      # Hub fallback first, the same contract build-test passes to build.sh.
-      - name: Resolve official Node image
-        run: |
-          node_image="$(python3 .github/scripts/resolve_official_image.py node)"
-          printf 'SIGNACORE_NODE_IMAGE=%s\n' "$node_image" >> "$GITHUB_ENV"
-
-      # Build both complete runtime images for the release that will publish them.
-      # A multi-platform build stays in BuildKit cache; load:true requires a different image store.
-      - name: Build both platforms without publishing
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: src/SignaCore.Host/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: false
-          build-args: |
-            NODE_IMAGE=${{ env.SIGNACORE_NODE_IMAGE }}
-          cache-from: type=gha,scope=signacore-release
-
   # Releases publish; everything else only checks. A push that is not a version tag runs CI and
   # stops there, so a merge to the default branch pushes no image and moves no tag.
   publish-container:
     name: Publish GHCR Image
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    needs: [build-test, database-contracts, container-platforms]
+    needs: [build-test, database-contracts]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -779,8 +740,8 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # Same resolver and reason as container-platforms: the unpinned anonymous ECR default in the
-      # Dockerfile rate-limits on shared runner IPs, so pin the verified digest before building.
+      # The Dockerfile's unpinned anonymous ECR default rate-limits on shared runner IPs, so
+      # resolve and pin the verified digest here before building.
       - name: Resolve official Node image
         run: |
           node_image="$(python3 .github/scripts/resolve_official_image.py node)"
@@ -824,8 +785,10 @@ jobs:
             NODE_IMAGE=${{ env.SIGNACORE_NODE_IMAGE }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=signacore-release
-          cache-to: type=gha,mode=max,scope=signacore-release
+          # Registry cache is shared across tags; the Actions cache was scoped to one ref, so
+          # each tag exported a fresh cache it could never restore.
+          cache-from: type=registry,ref=ghcr.io/philfanzhou/signacore:buildcache
+          cache-to: type=registry,ref=ghcr.io/philfanzhou/signacore:buildcache,mode=max
           provenance: mode=max
           sbom: true
 
