@@ -47,6 +47,11 @@ public sealed class KeyRecoveryTests
         var previous = await db.Database.SqlQueryRaw<string>("SELECT values_json AS \"Value\" FROM service_settings").SingleAsync(ct);
         var settings = JsonSerializer.Deserialize<Dictionary<string, string>>(previous)!;
         settings.Remove(DelegationPolicy.Key);
+        // Older aggregates can still hold retired keys when the deployment first imports delegation.
+        settings[RetiredSettingKeys.LokiAllowInsecureHttp] = "false";
+        settings[RetiredSettingKeys.SecurityAllowNonHttpsIssuer] = "true";
+        settings[RetiredSettingKeys.HostedLoginHttpTestOrigins] = "[]";
+        settings[RetiredSettingKeys.ConsulDiscoveryPreferIpAddress] = "true";
         var legacy = JsonSerializer.Serialize(settings);
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE service_settings SET values_json = {legacy}", ct);
         var deployment = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

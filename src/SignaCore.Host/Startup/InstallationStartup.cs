@@ -13,6 +13,7 @@ using SignaCore.Domain.Keys;
 using SignaCore.Host.Bootstrap;
 using SignaCore.Host.Configuration;
 using SignaCore.Host.Installation;
+using SignaCore.Host.Management;
 using SignaCore.Host.Migration;
 
 namespace SignaCore.Host.Startup;
@@ -427,16 +428,16 @@ internal static class InstallationStartup
                 return;
             }
 
-            var updates = new ServiceSettingUpdateService(
-                InstallationStores.ServiceId,
-                SharedSettingComposition.CreateRegistry(isDevelopment),
-                new EfCoreServiceSettingUpdateTransaction<IdentityDbContext>(db),
-                SharedSettingComposition.CreateRootKeySource(masterKeyProvider));
-            var result = await updates.UpdateAsync(
-                new ServiceSettingUpdateCommand(version,
-                    new Dictionary<string, string?> { [DelegationPolicy.Key] = DelegationPolicy.LegacyJson(configuration) },
-                    SharedSettingComposition.LegacyImportOperator),
-                cancellationToken);
+            // Use the same baseline as the admin update path. Valid older aggregates may still
+            // carry retired keys or unchanged optional telemetry settings.
+            var command = new ServiceSettingUpdateCommand(version,
+                new Dictionary<string, string?> { [DelegationPolicy.Key] = DelegationPolicy.LegacyJson(configuration) },
+                SharedSettingComposition.LegacyImportOperator);
+            var rootKey = SharedSettingComposition.CreateRootKeySource(masterKeyProvider);
+            var recovery = new SettingRecovery(
+                new EfCoreServiceSettingUpdateTransaction<IdentityDbContext>(db), rootKey, isDevelopment, command);
+            var updates = new ServiceSettingUpdateService(InstallationStores.ServiceId, recovery.Registry, recovery, rootKey);
+            var result = await updates.UpdateAsync(command, cancellationToken);
             if (!result.Succeeded)
             {
                 throw new SettingsSnapshotException(
