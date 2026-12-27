@@ -107,56 +107,37 @@ public class UserQueryService : IUserQueryService
         int pageSize,
         CancellationToken cancellationToken)
     {
+        // Select the canonical identifier for each provider in the page query. This keeps all
+        // identifiers in one database snapshot and avoids loading full account or credential rows.
+        var sms = IdentityValueNormalizer.Normalize(IdentityConstants.AuthMethodSms);
         var pagedAccounts = await query
             .OrderByDescending(account => account.CreatedAt)
+            .ThenBy(account => account.Id)
             .Skip(new PageRequest(page, pageSize).Skip)
             .Take(pageSize)
+            .Select(account => new
+            {
+                account.Id,
+                account.Nickname,
+                account.Remark,
+                account.IsActive,
+                account.CreatedAt,
+                Username = _dbContext.PasswordCredentials.Where(c => c.AccountId == account.Id)
+                    .OrderBy(c => c.CreatedAt).ThenBy(c => c.Id)
+                    .Select(c => c.Username).FirstOrDefault(),
+                Phone = _dbContext.UserLogins.Where(l => l.AccountId == account.Id && l.ProviderNameNormalized == sms)
+                    .OrderBy(l => l.Id).Select(l => l.ProviderUserId).FirstOrDefault(),
+                Ldap = _dbContext.LdapCredentials.Where(c => c.AccountId == account.Id)
+                    .OrderBy(c => c.CreatedAt).ThenBy(c => c.Id)
+                    .Select(c => c.UserPrincipalName).FirstOrDefault()
+            })
             .ToListAsync(cancellationToken);
-
-        var accountIds = pagedAccounts.Select(a => a.Id).ToList();
-
-        // ToDictionaryAsync throws on the second credential of one account; the model allows
-        // two, so project the first like the LDAP rows below.
-        var credentialRows = await _dbContext.PasswordCredentials
-            .AsNoTracking()
-            .Where(c => accountIds.Contains(c.AccountId))
-            .OrderBy(c => c.CreatedAt)
-            .ThenBy(c => c.Id)
-            .Select(c => new { c.AccountId, c.Username })
-            .ToListAsync(cancellationToken);
-        var credentials = credentialRows
-            .GroupBy(item => item.AccountId)
-            .ToDictionary(group => group.Key, group => group.First().Username);
-
-        var phoneRows = await _dbContext.UserLogins
-            .AsNoTracking()
-            .Where(l =>
-                accountIds.Contains(l.AccountId) &&
-                l.ProviderNameNormalized ==
-                    IdentityValueNormalizer.Normalize(IdentityConstants.AuthMethodSms))
-            // UserLoginEntity has no timestamp; the lowest id keeps the choice deterministic.
-            .OrderBy(l => l.Id)
-            .Select(l => new { l.AccountId, l.ProviderUserId })
-            .ToListAsync(cancellationToken);
-        var phones = phoneRows
-            .GroupBy(item => item.AccountId)
-            .ToDictionary(group => group.Key, group => group.First().ProviderUserId);
-
-        var ldapRows = await _dbContext.LdapCredentials
-            .AsNoTracking()
-            .Where(credential => accountIds.Contains(credential.AccountId))
-            .OrderBy(credential => credential.CreatedAt)
-            .Select(credential => new { credential.AccountId, credential.UserPrincipalName })
-            .ToListAsync(cancellationToken);
-        var ldapUsers = ldapRows
-            .GroupBy(item => item.AccountId)
-            .ToDictionary(group => group.Key, group => group.First().UserPrincipalName);
 
         return pagedAccounts.Select(account =>
         {
-            var username = credentials.GetValueOrDefault(account.Id);
-            var phone = phones.GetValueOrDefault(account.Id);
-            var ldapUser = ldapUsers.GetValueOrDefault(account.Id);
+            var username = account.Username;
+            var phone = account.Phone;
+            var ldapUser = account.Ldap;
             var name = username ?? ldapUser ?? phone ?? string.Empty;
             var displayName = !string.IsNullOrWhiteSpace(account.Nickname)
                 ? account.Nickname
@@ -174,7 +155,7 @@ public class UserQueryService : IUserQueryService
                 account.Nickname,
                 account.CreatedAt.ToUnixTimeSeconds(),
                 displayName,
-                credentials.ContainsKey(account.Id));
+                username is not null);
         })
             .ToList();
     }
