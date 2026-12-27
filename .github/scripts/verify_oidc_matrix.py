@@ -69,7 +69,7 @@ def read_report(path: Path) -> dict[str, list[tuple[str, str]]]:
     return classes
 
 
-def verify(directory: Path) -> int:
+def verify(directory: Path, shards: int = 1) -> int:
     expected = json.loads(MANIFEST.read_text())
     if set(expected) != set(CLASSES) or any(
         not names or len(names) != len(set(names))
@@ -77,12 +77,39 @@ def verify(directory: Path) -> int:
         for class_name, names in expected.items()
     ):
         raise InvalidReport
+    if not isinstance(shards, int) or isinstance(shards, bool) or shards < 1:
+        raise InvalidReport
 
-    paths = list(directory.rglob(REPORT))
-    if len(paths) != 1:
-        print(f"OIDC matrix: reports={len(paths)} expected=1 status=invalid")
-        return 1
-    report = read_report(paths[0])
+    if shards == 1:
+        paths = list(directory.rglob(REPORT))
+        if len(paths) != 1:
+            print(f"OIDC matrix: reports={len(paths)} expected=1 status=invalid")
+            return 1
+        report_paths = paths
+    else:
+        report_paths = [
+            directory / f"database-contract-shard-{index}" / REPORT
+            for index in range(1, shards + 1)
+        ]
+        paths = list(directory.rglob(REPORT))
+        if (len(paths) != shards
+                or {path.resolve() for path in paths}
+                != {path.resolve() for path in report_paths}
+                or any(not path.is_file() for path in report_paths)):
+            print(f"OIDC matrix: reports={len(paths)} expected={shards} status=invalid")
+            return 1
+
+    report: dict[str, list[tuple[str, str]]] = {}
+    seen: set[tuple[str, str]] = set()
+    for path in report_paths:
+        shard_report = read_report(path)
+        for class_name, rows in shard_report.items():
+            for name, outcome in rows:
+                key = (class_name, name)
+                if key in seen:
+                    raise InvalidReport
+                seen.add(key)
+                report.setdefault(class_name, []).append((name, outcome))
 
     valid = True
     for class_name in CLASSES:
@@ -104,9 +131,11 @@ def verify(directory: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reports", type=Path)
+    parser.add_argument("--shards", type=int, default=1,
+                        help="Number of database-contract-shard-N report directories.")
     args = parser.parse_args()
     try:
-        return verify(args.reports)
+        return verify(args.reports, args.shards)
     except Exception:
         # XML, paths, case names, exception text and test output may contain secrets.
         # Unexpected validator errors also fail closed without a traceback.

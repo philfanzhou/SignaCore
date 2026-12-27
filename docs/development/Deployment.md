@@ -42,8 +42,8 @@ This produces `signacore:latest` from `src/SignaCore.Host/Dockerfile`. The image
 
 ### Where base images come from
 
-The .NET stages pull from Microsoft's container registry. Before `Build & Test` runs
-`build.sh`, CI pre-pulls the exact .NET base tags named by the Dockerfile through
+The .NET stages pull from Microsoft's container registry. Before the `Container image smoke` job
+runs `build.sh`, CI pre-pulls the exact .NET base tags named by the Dockerfile through
 `.github/scripts/docker-pull.sh`: `mcr.microsoft.com/dotnet/sdk:10.0` (kept as a floating tag,
 not a digest) and `mcr.microsoft.com/dotnet/aspnet:10.0.16`. Each attempt has a 180-second timeout
 and at most three attempts are made for transient failures or timeouts, so a stalled layer pull

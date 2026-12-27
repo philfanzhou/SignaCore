@@ -25,23 +25,12 @@ env:
   SIGNACORE_POSTGRES_IMAGE: public.ecr.aws/docker/library/postgres:15-alpine
 
 jobs:
-  build-test:
-    name: Build & Test
+  frontend_checks:
+    name: Frontend and static checks
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      IMAGE_NAME: signacore:ci
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
-        with:
-          global-json-file: global.json
-          cache: true
-          cache-dependency-path: |
-            Directory.Packages.props
-            global.json
-            **/*.csproj
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
@@ -90,6 +79,104 @@ jobs:
       - name: Integration shard gate self-tests
         run: node --test .github/scripts/test_integration_shards.test.mjs
 
+      - name: Database contract shard gate self-tests
+        run: node --test .github/scripts/test_database_contract_shards.test.mjs
+
+      - name: OIDC result gate self-tests
+        run: python3 -m unittest discover -s .github/scripts -p 'test_verify_oidc_matrix.py' -v
+
+  unit_tests:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            Directory.Packages.props
+            global.json
+            **/*.csproj
+
+      - name: Unit tests
+        run: |
+          dotnet restore tests/SignaCore.Tests/SignaCore.Tests.csproj
+          dotnet test tests/SignaCore.Tests/SignaCore.Tests.csproj \
+            --configuration Release \
+            --coverage \
+            --coverage-output signacore-ut.cobertura.xml \
+            --coverage-output-format cobertura \
+            --coverage-settings tests/coverage.settings.xml \
+            --report-xunit-trx \
+            --report-xunit-trx-filename signacore-ut.trx \
+            --results-directory reports \
+            --no-restore
+          python .github/scripts/verify_coverage.py \
+            reports/signacore-ut.cobertura.xml \
+            --minimum-line-rate 0.45 \
+            --minimum-branch-rate 0.45
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unit-test-results
+          path: reports/
+          if-no-files-found: ignore
+
+  integration_tests:
+    name: Integration tests (shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            Directory.Packages.props
+            global.json
+            **/*.csproj
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: Restore and build integration tests
+        run: |
+          dotnet restore tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj
+          dotnet build tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj --configuration Release --no-restore
+
+      - name: Run integration shard ${{ matrix.shard }}
+        run: |
+          node .github/scripts/run_integration_shards.mjs --project tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj --shards 4 --shard ${{ matrix.shard }} --results-directory reports --coverage-settings tests/coverage.settings.xml
+
+      - name: Upload integration shard results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: integration-shard-${{ matrix.shard }}
+          path: reports/integration-shard-${{ matrix.shard }}/
+          if-no-files-found: error
+
+  image_smoke:
+    name: Container image smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      IMAGE_NAME: signacore:ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
       - name: Resolve official Node image
         run: |
           node_image="$(python3 .github/scripts/resolve_official_image.py node)"
@@ -127,46 +214,6 @@ jobs:
           format: spdx-json
           output: signacore-image.spdx.json
           scanners: vuln
-
-      - name: Unit tests
-        run: |
-          dotnet restore tests/SignaCore.Tests/SignaCore.Tests.csproj
-          dotnet test tests/SignaCore.Tests/SignaCore.Tests.csproj \
-            --configuration Release \
-            --coverage \
-            --coverage-output signacore-ut.cobertura.xml \
-            --coverage-output-format cobertura \
-            --coverage-settings tests/coverage.settings.xml \
-            --report-xunit-trx \
-            --report-xunit-trx-filename signacore-ut.trx \
-            --results-directory reports \
-            --no-restore
-          python .github/scripts/verify_coverage.py \
-            reports/signacore-ut.cobertura.xml \
-            --minimum-line-rate 0.45 \
-            --minimum-branch-rate 0.45
-
-      - name: Integration and HTTP contract tests
-        id: integration_tests
-        run: |
-          dotnet restore tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj
-          dotnet build tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj \
-            --configuration Release \
-            --no-restore
-          node .github/scripts/run_integration_shards.mjs \
-            --project tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj \
-            --shards 4 \
-            --results-directory reports \
-            --coverage-settings tests/coverage.settings.xml
-
-      - name: Verify integration shard results
-        if: ${{ !cancelled() && steps.integration_tests.outcome != 'skipped' }}
-        run: |
-          node .github/scripts/verify_integration_shards.mjs reports \
-            --shards 4 \
-            --expected-total 1572 \
-            --expected-executed 1332 \
-            --expected-skipped 240
 
       - name: Pre-pull PostgreSQL image
         run: |
@@ -590,14 +637,6 @@ jobs:
           docker logs signacore-smoke-pg 2>&1 | tail -50 || true
           echo "::endgroup::"
 
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: unit-test-results
-          path: reports/
-          if-no-files-found: ignore
-
       - name: Upload image SBOM
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -605,6 +644,46 @@ jobs:
           name: signacore-image-sbom
           path: signacore-image.spdx.json
           if-no-files-found: ignore
+
+  build-test:
+    name: Build & Test
+    if: ${{ always() }}
+    needs: [frontend_checks, unit_tests, integration_tests, image_smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: Download integration shard results
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: integration-shard-*
+          path: reports
+
+      - name: Verify integration shard results
+        if: ${{ !cancelled() }}
+        run: |
+          node .github/scripts/verify_integration_shards.mjs reports --shards 4 --expected-total 1572 --expected-executed 1332 --expected-skipped 240
+
+      - name: Enforce required job results
+        if: ${{ always() }}
+        env:
+          FRONTEND_CHECKS_RESULT: ${{ needs.frontend_checks.result }}
+          UNIT_TESTS_RESULT: ${{ needs.unit_tests.result }}
+          INTEGRATION_TESTS_RESULT: ${{ needs.integration_tests.result }}
+          IMAGE_SMOKE_RESULT: ${{ needs.image_smoke.result }}
+        run: |
+          status=0
+          [ "$FRONTEND_CHECKS_RESULT" = "success" ] || { echo "frontend-checks result: $FRONTEND_CHECKS_RESULT" >&2; status=1; }
+          [ "$UNIT_TESTS_RESULT" = "success" ] || { echo "unit-tests result: $UNIT_TESTS_RESULT" >&2; status=1; }
+          [ "$INTEGRATION_TESTS_RESULT" = "success" ] || { echo "integration-tests result: $INTEGRATION_TESTS_RESULT" >&2; status=1; }
+          [ "$IMAGE_SMOKE_RESULT" = "success" ] || { echo "image-smoke result: $IMAGE_SMOKE_RESULT" >&2; status=1; }
+          exit "$status"
 
   consul-acceptance:
     name: Real Consul Acceptance
@@ -649,11 +728,14 @@ jobs:
           path: reports/
           if-no-files-found: error
 
-  database-contracts:
-    name: Database Contract Matrix
-    # Runs alongside build-test; publish-container still waits for both jobs.
+  database_contract_shards:
+    name: Database contract shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       RUN_SIGNACORE_DATABASE_CONTRACTS: 'true'
       TESTCONTAINERS_RYUK_DISABLED: 'true'
@@ -669,43 +751,61 @@ jobs:
             global.json
             **/*.csproj
 
-      - name: OIDC result gate self-tests
-        run: python3 -m unittest discover -s .github/scripts -p 'test_verify_oidc_matrix.py' -v
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
 
       - name: Pre-pull database images
         run: |
           postgres_image="$(python3 .github/scripts/resolve_official_image.py postgres)"
           printf 'SIGNACORE_POSTGRES_IMAGE=%s\n' "$postgres_image" >> "$GITHUB_ENV"
 
-      - name: Database contract matrix
+      - name: Restore and build integration tests
         run: |
           dotnet restore tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj
-          # This job owns every test gated on RUN_SIGNACORE_DATABASE_CONTRACTS: a gated class the
-          # filter misses silently loses its PostgreSQL coverage to the local-only skip. Most gated
-          # classes match the DatabaseContractTests suffix. The key ring, adoption and migration-gate suites
-          # keep their own names, so they are listed explicitly alongside the suffix clause.
-          dotnet test tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj \
-            --configuration Release \
-            --filter 'FullyQualifiedName~DatabaseContractTests|FullyQualifiedName~ServiceMantleInstallationAdoptionTests|FullyQualifiedName~ServiceMantleMigrationGateTests|FullyQualifiedName~ManagementKeyRingPostgreSqlContractTests' \
-            --report-xunit-trx \
-            --report-xunit-trx-filename signacore-database-contracts.trx \
-            --output Detailed \
-            --results-directory reports \
-            --hangdump \
-            --hangdump-timeout 5m \
-            --no-restore
+          dotnet build tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj --configuration Release --no-restore
 
-      - name: Verify OIDC matrix results
-        if: ${{ !cancelled() }}
-        run: python3 .github/scripts/verify_oidc_matrix.py reports
+      - name: Run database contract shard ${{ matrix.shard }}
+        run: |
+          node .github/scripts/run_database_contract_shards.mjs --project tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj --shards 4 --shard ${{ matrix.shard }} --results-directory reports
 
-      - name: Upload test results
+      - name: Upload database contract shard results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: database-contract-results
-          path: reports/
-          if-no-files-found: ignore
+          name: database-contract-shard-${{ matrix.shard }}
+          path: reports/database-contract-shard-${{ matrix.shard }}/
+          if-no-files-found: error
+
+  database-contracts:
+    name: Database Contract Matrix
+    if: ${{ always() }}
+    needs: [database_contract_shards]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Download database contract shard results
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: database-contract-shard-*
+          path: reports
+
+      - name: Verify OIDC matrix results
+        if: ${{ !cancelled() }}
+        run: python3 .github/scripts/verify_oidc_matrix.py reports --shards 4
+
+      - name: Enforce shard results
+        if: ${{ always() }}
+        env:
+          DATABASE_CONTRACT_SHARDS_RESULT: ${{ needs.database_contract_shards.result }}
+        run: |
+          if [ "$DATABASE_CONTRACT_SHARDS_RESULT" != "success" ]; then
+            echo "database-contract-shards result: $DATABASE_CONTRACT_SHARDS_RESULT" >&2
+            exit 1
+          fi
 
   # Releases publish; everything else only checks. A push that is not a version tag runs CI and
   # stops there, so a merge to the default branch pushes no image and moves no tag.

@@ -147,6 +147,85 @@ class MatrixGateTests(unittest.TestCase):
         (self.directory / gate.MANIFEST.name).write_text(json.dumps({c: None for c in gate.CLASSES}))
         self.check(script=script)
 
+    def run_validator(self, *arguments):
+        result = subprocess.run(
+            [sys.executable, str(Path(gate.__file__)), *arguments],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotIn(CANARY, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stdout + result.stderr)
+        return result
+
+    def write_shard_report(self, index, cases):
+        directory = self.directory / f"database-contract-shard-{index}"
+        directory.mkdir(parents=True, exist_ok=True)
+        ET.ElementTree(report(cases)).write(
+            directory / gate.REPORT, encoding="utf-8", xml_declaration=True)
+
+    @staticmethod
+    def shard_cases():
+        cases = json.loads(gate.MANIFEST.read_text())
+        first, second, third = (cases[class_name] for class_name in gate.CLASSES)
+        return [
+            {gate.CLASSES[0]: first[:20]},
+            {gate.CLASSES[0]: first[20:]},
+            {gate.CLASSES[1]: second},
+            {gate.CLASSES[2]: third},
+        ]
+
+    def write_shards(self, cases_per_shard):
+        for index, cases in enumerate(cases_per_shard, start=1):
+            self.write_shard_report(index, cases)
+
+    def test_sharded_reports_pass_when_inventory_is_complete(self):
+        self.write_shards(self.shard_cases())
+        result = self.run_validator(str(self.directory), "--shards", "4")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("status=passed", result.stdout)
+
+    def test_sharded_layout_fails_without_shards_flag(self):
+        self.write_shards(self.shard_cases())
+        self.assertNotEqual(self.run_validator(str(self.directory)).returncode, 0)
+
+    def test_missing_duplicate_or_extra_shard_report_fails(self):
+        cases = self.shard_cases()
+        self.write_shards(cases)
+        (self.directory / "database-contract-shard-4" / gate.REPORT).unlink()
+        self.assertNotEqual(
+            self.run_validator(str(self.directory), "--shards", "4").returncode, 0)
+        self.write_shard_report(4, cases[3])
+        nested = self.directory / "database-contract-shard-4" / "nested"
+        nested.mkdir()
+        (nested / gate.REPORT).write_bytes(
+            (self.directory / "database-contract-shard-4" / gate.REPORT).read_bytes())
+        self.assertNotEqual(
+            self.run_validator(str(self.directory), "--shards", "4").returncode, 0)
+        (nested / gate.REPORT).unlink()
+        self.assertNotEqual(
+            self.run_validator(str(self.directory), "--shards", "5").returncode, 0)
+        self.assertNotEqual(
+            self.run_validator(str(self.directory), "--shards", "0").returncode, 0)
+
+    def test_duplicate_case_across_shards_fails(self):
+        cases = self.shard_cases()
+        cases[1][gate.CLASSES[0]].append(cases[0][gate.CLASSES[0]][0])
+        self.write_shards(cases)
+        self.assertNotEqual(
+            self.run_validator(str(self.directory), "--shards", "4").returncode, 0)
+
+    def test_non_passing_or_malformed_shard_report_fails(self):
+        cases = self.shard_cases()
+        self.write_shards(cases)
+        path = self.directory / "database-contract-shard-3" / gate.REPORT
+        tree = ET.parse(path)
+        tree.find("t:Results/t:UnitTestResult", gate.NS).set("outcome", "Skipped")
+        tree.write(path, encoding="utf-8", xml_declaration=True)
+        self.assertNotEqual(
+            self.run_validator(str(self.directory), "--shards", "4").returncode, 0)
+        path.write_text("<" + CANARY)
+        self.assertNotEqual(
+            self.run_validator(str(self.directory), "--shards", "4").returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

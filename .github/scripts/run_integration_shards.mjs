@@ -10,7 +10,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 const USAGE = 'usage: run_integration_shards.mjs --project <csproj> --shards <count> '
-  + '--results-directory <dir> --coverage-settings <file>';
+  + '[--shard <index>] --results-directory <dir> --coverage-settings <file>';
 
 export function parseDiscoveredTests(output) {
   const tests = [];
@@ -70,10 +70,21 @@ export function assignShards(tests, shardCount) {
   return shards;
 }
 
+export function selectShards(shards, shardIndex) {
+  if (shardIndex === null || shardIndex === undefined) {
+    return shards.map((shard, position) => ({ index: position + 1, shard }));
+  }
+  if (!Number.isInteger(shardIndex) || shardIndex < 1 || shardIndex > shards.length) {
+    throw new Error('Shard index is out of range.');
+  }
+  return [{ index: shardIndex, shard: shards[shardIndex - 1] }];
+}
+
 function parseArguments(argv) {
   const options = {
     project: null,
     shards: 4,
+    shard: null,
     resultsDirectory: 'reports',
     coverageSettings: 'tests/coverage.settings.xml',
   };
@@ -85,6 +96,9 @@ function parseArguments(argv) {
       index += 1;
     } else if (argument === '--shards' && value !== undefined) {
       options.shards = Number(value);
+      index += 1;
+    } else if (argument === '--shard' && value !== undefined) {
+      options.shard = Number(value);
       index += 1;
     } else if (argument === '--results-directory' && value !== undefined) {
       options.resultsDirectory = value;
@@ -100,6 +114,10 @@ function parseArguments(argv) {
     throw new Error(USAGE);
   }
   if (!Number.isInteger(options.shards) || options.shards < 1) {
+    throw new Error(USAGE);
+  }
+  if (options.shard !== null
+      && (!Number.isInteger(options.shard) || options.shard < 1 || options.shard > options.shards)) {
     throw new Error(USAGE);
   }
   return options;
@@ -157,12 +175,11 @@ async function main(argv) {
   try {
     const options = parseArguments(argv);
     const tests = discoverTests(options.project);
-    const shards = assignShards(tests, options.shards);
+    const shards = selectShards(assignShards(tests, options.shards), options.shard);
     const reportsRoot = path.resolve(options.resultsDirectory);
     fs.mkdirSync(reportsRoot, { recursive: true });
 
-    const runs = shards.map((shard, shardIndex) => {
-      const index = shardIndex + 1;
+    const runs = shards.map(({ index, shard }) => {
       const shardDirectory = path.join(reportsRoot, `integration-shard-${index}`);
       fs.rmSync(shardDirectory, { recursive: true, force: true });
       fs.mkdirSync(shardDirectory, { recursive: true });
@@ -176,7 +193,8 @@ async function main(argv) {
       console.error(`Integration shards failed: ${indexes}`);
       return 1;
     }
-    console.log(`Integration shards completed: ${options.shards} processes, ${tests.length} tests.`);
+    const executedTests = shards.reduce((sum, entry) => sum + entry.shard.testCount, 0);
+    console.log(`Integration shards completed: ${shards.length} processes, ${executedTests} tests.`);
     return 0;
   } catch (error) {
     console.error(`run_integration_shards: ${error.message}`);

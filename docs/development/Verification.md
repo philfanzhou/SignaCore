@@ -12,7 +12,7 @@ npm --prefix src/SignaCore.Admin run build
 ```
 
 The Public SPA sample has no npm dependencies. Its client and development-server tests run with
-Node's built-in runner, and CI runs them in the `Public SPA sample tests` step of `Build & Test`:
+Node's built-in runner, and CI runs them in the `Public SPA sample tests` step of `Frontend and static checks`:
 
 ```bash
 node --test 'samples/SignaCore.PublicSpa/test/*.test.mjs'
@@ -24,13 +24,14 @@ node --test 'samples/SignaCore.PublicSpa/test/*.test.mjs'
 dotnet test tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj --configuration Release
 ```
 
-In CI, `Build & Test` restores and builds the integration test project once, then runs four
-concurrent `dotnet test --no-build` processes. Each process is filtered to a balanced subset of
-test classes and writes its own TRX and Cobertura report under `reports/integration-shard-N/`.
-Separate processes isolate the process-wide SQLite pool clear without changing the test collection,
-assertions or semantics. The Node standard-library runner
+In CI, the `integration_tests` matrix restores and builds the integration test project in each of
+four concurrent jobs, then runs one `dotnet test --no-build` shard per job. Each shard is filtered
+to a balanced subset of test classes and writes its own TRX and Cobertura report under
+`reports/integration-shard-N/`. Separate processes isolate the process-wide SQLite pool clear
+without changing the test collection, assertions or semantics. The Node standard-library runner
 [`run_integration_shards.mjs`](../../.github/scripts/run_integration_shards.mjs) discovers the test
-classes from the built test project, and
+classes from the built test project and runs either all shards or the single `--shard N` requested
+by the matrix job; the `build-test` aggregation job downloads the shard artifacts and
 [`verify_integration_shards.mjs`](../../.github/scripts/verify_integration_shards.mjs) checks that
 every shard produced a passing TRX and coverage file, that no test name is duplicated across
 shards, and that the summed total/executed/skipped counts match the checked-in baseline
@@ -39,6 +40,7 @@ reviewing why it changed. Run the synthetic self-tests with:
 
 ```bash
 node --test .github/scripts/test_integration_shards.test.mjs
+node --test .github/scripts/test_database_contract_shards.test.mjs
 ```
 
 Server database contract tests use environment-supplied connection strings. CI runs the supported
@@ -48,19 +50,30 @@ provider matrix and uploads test results. Every job that sets up the .NET SDK en
 
 ### Required OIDC matrix result gate
 
-The `Database Contract Matrix` job runs for pull requests targeting `main` and pushes to `main`,
+The `Database Contract Matrix` check runs for pull requests targeting `main` and pushes to `main`,
 in parallel with `Build & Test`. `Protect main` requires this exact check name, and release
-publishing still waits for both jobs. The job has a **25-minute hard
-timeout** and enables PostgreSQL contracts with `RUN_SIGNACORE_DATABASE_CONTRACTS=true`. Its existing
-filter includes `DatabaseContractTests` plus the installation-adoption and migration-gate tests.
+publishing still waits for both jobs. It is an aggregation gate over four parallel
+`Database contract shard N` jobs; each shard job has a **20-minute hard timeout**, enables
+PostgreSQL contracts with `RUN_SIGNACORE_DATABASE_CONTRACTS=true`, and runs one shard through
+[`run_database_contract_shards.mjs`](../../.github/scripts/run_database_contract_shards.mjs). The
+script keeps the historical selection filter — `DatabaseContractTests` plus the
+installation-adoption, migration-gate and key-ring contract tests — discovers the built test
+project, and balances selected classes across the four `reports/database-contract-shard-N/`
+report directories. A fully selected class uses a class filter; a partially selected class uses
+one method filter per selected method. Before execution each shard verifies its filter against
+the discovered inventory.
 
-After the test step, the Python standard-library
-[result validator](../../.github/scripts/verify_oidc_matrix.py) requires exactly one readable
-`signacore-database-contracts.trx` report under `reports/`. It checks result/definition
-correspondence, unique result IDs, successful run summaries and consistent execution counters.
-Every reported test must pass. Missing, duplicate, malformed or incomplete reports fail the job.
+The aggregation job downloads the four shard artifacts and runs the Python standard-library
+[result validator](../../.github/scripts/verify_oidc_matrix.py) with `--shards 4`. The validator
+requires exactly one readable `signacore-database-contracts.trx` report in each
+`reports/database-contract-shard-N/` directory and no other reports under `reports/`. It checks
+result/definition correspondence, unique result IDs, successful run summaries and consistent
+execution counters for every shard, rejects duplicate test names across shards, and merges the
+results before checking the OIDC inventory. Every reported test must pass. Missing, duplicate,
+malformed or incomplete reports fail the job. Without `--shards` the validator keeps the
+single-report `reports/` mode used by local verification.
 
-The integration report must also contain exactly the checked-in
+The merged report must also contain exactly the checked-in
 [OIDC case inventory](../../.github/scripts/oidc-matrix-cases.json), including theory arguments:
 
 | Test class | Expected passed cases |
@@ -80,11 +93,13 @@ Run the synthetic positive/negative acceptance tests without containers:
 ```bash
 python3 -m unittest discover -s .github/scripts -p 'test_verify_oidc_matrix.py' -v
 python3 .github/scripts/verify_oidc_matrix.py reports
+python3 .github/scripts/verify_oidc_matrix.py reports --shards 4
 ```
 
-CI runs these self-tests before the database tests. The validator runs after a test failure as well
-as after success, but does not run on cancellation. The existing `if: always()` artifact upload
-preserves available reports for diagnosis; it cannot turn a failed or cancelled job into success.
+CI runs these self-tests in the `Frontend and static checks` job. The validator runs after a test
+failure as well as after success, but does not run on cancellation. The existing `if: always()`
+artifact upload preserves available reports for diagnosis; it cannot turn a failed or cancelled
+job into success.
 Only synthetic test data belongs in uploaded reports; never include live credentials or tokens.
 
 There are **zero automatic retries of test assertion failures**. Diagnose the first failed run and
