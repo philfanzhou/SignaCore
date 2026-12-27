@@ -131,6 +131,8 @@ See [ADR 0012](../adr/0012-access-token-delegation.md).
 On first upgrade keep the original `Delegation:Enabled` and indexed `Delegation:Rules`
 values available. Setup and legacy import accept the same inputs. A completed installation
 missing this key imports the deployment policy through the audited settings transaction.
+The import uses the same baseline validation as an admin update. Retired keys can remain
+in an older backup without blocking the first import. Unknown keys still fail validation.
 Invalid rules block activation. Check the rules before upgrade. Once persisted, the stored
 policy wins, including an explicit disable with an empty list. Without any input the
 default is disabled. Before rollback preserve the previous database snapshot and matching
