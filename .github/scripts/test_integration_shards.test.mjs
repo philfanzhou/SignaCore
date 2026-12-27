@@ -11,6 +11,7 @@ import {
   assignShards,
   classOfTestName,
   parseDiscoveredTests,
+  selectShards,
 } from './run_integration_shards.mjs';
 
 const VERIFY = fileURLToPath(new URL('./verify_integration_shards.mjs', import.meta.url));
@@ -92,6 +93,24 @@ test('shard assignment is deterministic, complete and count-balanced', () => {
   assert.equal(Math.max(...first.map((shard) => shard.testCount))
     - Math.min(...first.map((shard) => shard.testCount)) <= 1, true);
   assert.throws(() => assignShards(['Ns.Only.One'], 2));
+});
+
+test('single shard selection runs only the requested shard', () => {
+  const tests = [
+    ...Array.from({ length: 3 }, (_, index) => `Ns.Alpha.Test${index}`),
+    ...Array.from({ length: 2 }, (_, index) => `Ns.Beta.Test${index}`),
+  ];
+  const shards = assignShards(tests, 2);
+  const all = selectShards(shards, null);
+  assert.deepEqual(all.map((entry) => entry.index), [1, 2]);
+  assert.deepEqual(all.map((entry) => entry.shard), shards);
+  const selected = selectShards(shards, 2);
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0].index, 2);
+  assert.deepEqual(selected[0].shard, shards[1]);
+  assert.throws(() => selectShards(shards, 0));
+  assert.throws(() => selectShards(shards, 3));
+  assert.throws(() => selectShards(shards, 1.5));
 });
 
 test('discovery parsing ignores banners and rejects empty or duplicate input', () => {
