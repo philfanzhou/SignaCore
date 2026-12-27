@@ -39,10 +39,31 @@ public sealed class KeyRecoveryTests
         var original = await InstallationTestSupport.PrepareCompletedInstallationAsync(
             Path.Combine(root, "old"), database, Guid.NewGuid().ToString("N"), "owner", password,
             new Dictionary<string, string> { [SystemSettingKeys.ConsulToken] = Guid.NewGuid().ToString("N") }, ct);
-        File.Delete(original);
         var options = new DbContextOptionsBuilder<IdentityDbContext>();
         options.UseIdentityDatabase(database, enableRetryOnFailure: false);
         await using var db = new IdentityDbContext(options.Options);
+
+        // Simulate a pre-upgrade settings aggregate, then start once with the old deployment.
+        var previous = await db.Database.SqlQueryRaw<string>("SELECT values_json AS \"Value\" FROM service_settings").SingleAsync(ct);
+        var settings = JsonSerializer.Deserialize<Dictionary<string, string>>(previous)!;
+        settings.Remove(DelegationPolicy.Key);
+        var legacy = JsonSerializer.Serialize(settings);
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE service_settings SET values_json = {legacy}", ct);
+        var deployment = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Bootstrap:FilePath"] = original,
+            ["Delegation:Enabled"] = "true",
+            ["Delegation:Rules:0:Source"] = "portal",
+            ["Delegation:Rules:0:Target"] = "resource",
+            ["Delegation:Rules:0:Tenant"] = "org",
+            ["Delegation:Rules:0:Role"] = "reader",
+            ["Delegation:Rules:0:Scopes:0"] = "data.read",
+            ["Delegation:Rules:0:RoleCallback"] = "https://resource.test/roles"
+        }).Build();
+        var environment = Mock.Of<IHostEnvironment>(e => e.EnvironmentName == Environments.Production);
+        await InstallationStartup.RunAsync(BootstrapStore.Load(deployment, environment), deployment,
+            environment, NullLoggerFactory.Instance, ct);
+        File.Delete(original);
         var owner = await db.PasswordCredentials.AsNoTracking().SingleAsync(ct);
         var now = DateTimeOffset.UtcNow;
         var client = new AppRegistrationEntity
@@ -125,12 +146,21 @@ public sealed class KeyRecoveryTests
         {
             ["Bootstrap:FilePath"] = Path.Combine(target, "signacore.bootstrap.json")
         }).Build();
-        var environment = Mock.Of<IHostEnvironment>(e => e.EnvironmentName == Environments.Production);
         var bootstrap = BootstrapStore.Load(configuration, environment);
         var startup = await InstallationStartup.RunAsync(bootstrap, configuration, environment, NullLoggerFactory.Instance, ct);
         Assert.NotNull(startup.SharedSnapshot);
         Assert.Null(startup.PlaintextSetupCode);
         Assert.True(string.IsNullOrEmpty(startup.ConfigurationEntries!.GetValueOrDefault(SystemSettingKeys.ConsulToken)));
+        var restored = DelegationPolicy.Read(new ConfigurationBuilder()
+            .AddInMemoryCollection(startup.ConfigurationEntries!).Build());
+        Assert.True(restored.Enabled);
+        var rule = Assert.Single(restored.Rules);
+        Assert.Equal("portal", rule.Source);
+        Assert.Equal("resource", rule.Target);
+        Assert.Equal("org", rule.Tenant);
+        Assert.Equal("reader", rule.Role);
+        Assert.Equal("data.read", Assert.Single(rule.Scopes));
+        Assert.Equal("https://resource.test/roles", rule.RoleCallback);
     }
 
     private sealed class TemporaryDirectory : IDisposable
