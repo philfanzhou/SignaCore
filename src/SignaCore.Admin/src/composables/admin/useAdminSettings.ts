@@ -57,7 +57,7 @@ export const adminSettingsSections: AdminSettingsSection[] = [
     key: "settings-network",
     label: "回调与代理",
     description: "配置回调地址边界和反向代理可信来源。",
-    prefixes: ["callback", "reverse_proxy"],
+    prefixes: ["callback", "reverse_proxy", "delegation"],
   },
   {
     key: "settings-sms",
@@ -125,6 +125,8 @@ const settingErrorCodeDescriptions: Record<string, string> = {
     "The token issuer must equal the normalized public base URL.",
   "signacore.setting.bypass_phone_invalid":
     "Every SMS bypass phone entry must be a valid mainland China mobile number, and the list is limited to 100 entries.",
+  "signacore.setting.delegation_policy":
+    "Enter one rule per distinct source and target pair. Supply a tenant, a non-admin role, explicit scopes and an HTTPS callback if overridden. Enabled delegation requires a rule.",
   "signacore.setting.custom_claim_invalid":
     "Every additional callback claim name must be 1 to 128 printable ASCII characters without spaces, must not be a claim SignaCore writes itself, and the list is limited to 50 entries.",
 };

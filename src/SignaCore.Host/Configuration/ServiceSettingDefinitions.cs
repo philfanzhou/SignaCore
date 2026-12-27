@@ -142,6 +142,7 @@ internal sealed class ServiceSettingDefinitions : IServiceSettingDefinitionProvi
 
         // ---- Callback policy ----
         new("callback.allowed_domains", ServiceSettingValueType.Json, IsSensitive: false, LegacyDefault: "[]"),
+        new(DelegationPolicy.Key, ServiceSettingValueType.Json, IsSensitive: false, LegacyDefault: DelegationPolicy.Disabled),
         new("callback.allow_private_addresses", ServiceSettingValueType.Boolean, IsSensitive: false, LegacyDefault: "false"),
         new("callback.require_https", ServiceSettingValueType.Boolean, IsSensitive: false, LegacyDefault: "false"),
         // Optional and empty by default, so an aggregate written before this key existed keeps the
@@ -272,6 +273,7 @@ internal sealed class ServiceSettingDefinitions : IServiceSettingDefinitionProvi
         {
             ["admin_web.allowed_origins"] = JsonValueKind.Array,
             ["callback.allowed_domains"] = JsonValueKind.Array,
+            [DelegationPolicy.Key] = JsonValueKind.Object,
             ["callback.additional_custom_claims"] = JsonValueKind.Array,
             ["sms.bypass_phones"] = JsonValueKind.Array,
             ["reverse_proxy.known_proxies"] = JsonValueKind.Array,
@@ -294,6 +296,10 @@ internal sealed class ServiceSettingDefinitions : IServiceSettingDefinitionProvi
                  JsonRootKinds.TryGetValue(definition.Key, out var rootKind))
         {
             yield return new JsonRootKindSettingConstraint([rootKind]);
+            if (definition.Key == DelegationPolicy.Key)
+            {
+                yield return new DelegationPolicy.Constraint();
+            }
             if (definition.Key == SmsBypassPhonesSettingConstraint.SettingKey)
             {
                 yield return new SmsBypassPhonesSettingConstraint();

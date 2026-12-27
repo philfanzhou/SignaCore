@@ -82,6 +82,11 @@ internal static class LegacyInput
         IConfiguration configuration,
         ProductSettingDefinition definition)
     {
+        if (definition.Key == DelegationPolicy.Key)
+        {
+            return DelegationPolicy.HasLegacyInput(configuration) ? DelegationPolicy.LegacyJson(configuration) : null;
+        }
+
         var legacyKey = ServiceSettingDefinitions.LegacyKeyOf(definition);
         LegacyKeyAliases.TryGetValue(legacyKey, out var aliases);
         var candidateKeys = new[] { legacyKey }.Concat(aliases ?? []);

@@ -1,5 +1,7 @@
-using Microsoft.EntityFrameworkCore.Storage;
+using System.Data;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using ServiceMantle.Audit;
 using ServiceMantle.Configuration;
 using ServiceMantle.Installation;
@@ -8,8 +10,6 @@ using ServiceMantle.Web.ManagementApi.Setup;
 using SignaCore.Database;
 using SignaCore.Domain.Validators;
 using SignaCore.Host.Configuration;
-using System.Data;
-using System.Text.Json;
 
 namespace SignaCore.Host.Installation;
 
@@ -65,7 +65,8 @@ internal static class SetupCompletionExecutor
                 httpContext.Connection.RemoteIpAddress?.ToString(),
                 setupCode,
                 input.RootElement,
-                cancellationToken);
+                cancellationToken,
+                services.GetRequiredService<IConfiguration>());
         }
     }
 
@@ -84,7 +85,8 @@ internal static class SetupCompletionExecutor
         string? clientIp,
         SetupCode setupCode,
         JsonElement input,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IConfiguration? deployment = null)
     {
         try
         {
@@ -95,7 +97,7 @@ internal static class SetupCompletionExecutor
             {
                 result = await StageCompletionAsync(
                     db, databaseOptions, settingsUpdateService, passwordPolicy, contributorFactory,
-                    logger, clientIp, setupCode, input, transaction, cancellationToken);
+                    logger, clientIp, setupCode, input, transaction, cancellationToken, deployment);
             }
 
             // The one checkpoint after the transaction settled: committed facts stay committed, and
@@ -129,7 +131,8 @@ internal static class SetupCompletionExecutor
         SetupCode setupCode,
         JsonElement input,
         IDbContextTransaction transaction,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IConfiguration? deployment)
     {
         // The singleton row lock serializes concurrent completions before anything else runs.
         var state = await StateLock.LoadLockedAsync(db, databaseOptions, cancellationToken);
@@ -189,6 +192,10 @@ internal static class SetupCompletionExecutor
         // Build and validate the whole proposed snapshot before staging anything: everything that
         // can be rejected from the request alone is a validation failure, not a failed transaction.
         var values = BuildSnapshot(normalizedBaseUrl, audience, administratorUsername);
+        if (deployment is not null && DelegationPolicy.HasLegacyInput(deployment))
+        {
+            values[SystemSettingKeys.DelegationPolicy] = DelegationPolicy.LegacyJson(deployment);
+        }
         if (SharedSettingComposition.ValidateCompleteCandidate(values).Count > 0)
         {
             return SetupCompletionResult.ValidationFailed();

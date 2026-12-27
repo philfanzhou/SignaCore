@@ -68,7 +68,7 @@ public sealed class SharedSettingStartupActivationTests : IClassFixture<Identity
                 continue;
             }
 
-            if (definition.ValueType == ServiceSettingValueType.Json)
+            if (definition.ValueType == ServiceSettingValueType.Json && legacyKey != "Delegation:Policy")
             {
                 JsonSettingFlattener.Flatten(legacyKey, value, entries);
             }

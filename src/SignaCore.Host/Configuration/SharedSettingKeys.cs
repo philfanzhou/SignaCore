@@ -31,6 +31,7 @@ internal static class SharedSettingKeys
 
             // ---- Callback policy ----
             [SystemSettingKeys.CallbackAllowedDomains] = "callback.allowed_domains",
+            [SystemSettingKeys.DelegationPolicy] = DelegationPolicy.Key,
             [SystemSettingKeys.CallbackAllowPrivateAddresses] = "callback.allow_private_addresses",
             [SystemSettingKeys.CallbackRequireHttps] = "callback.require_https",
             [SystemSettingKeys.CallbackAdditionalCustomClaims] = "callback.additional_custom_claims",

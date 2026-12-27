@@ -53,7 +53,9 @@ internal static class SharedSettingProjection
 
             var rendered = Render(value);
             values[legacyKey] = rendered;
-            if (value.ValueType == ServiceSettingValueType.Json)
+            // Project the policy as one scalar to prevent configuration providers from
+            // resurrecting a removed rule or scope at the end of an indexed array.
+            if (value.ValueType == ServiceSettingValueType.Json && normalizedKey != DelegationPolicy.Key)
             {
                 JsonSettingFlattener.Flatten(legacyKey, rendered, entries);
             }

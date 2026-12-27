@@ -35,6 +35,7 @@ internal static class SystemSettingKeys
     public const string LegacyAdminBootstrapUsername = "AdminBootstrap:Username";
 
     public const string CallbackAllowedDomains = "Callback:AllowedDomains";
+    public const string DelegationPolicy = "Delegation:Policy";
     public const string CallbackAllowPrivateAddresses = "Callback:AllowPrivateAddresses";
     public const string CallbackRequireHttps = "Callback:RequireHttps";
 

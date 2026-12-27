@@ -18,7 +18,7 @@ issue #556); see [System settings retirement](../database/system-settings-retire
 
 | Capability | Registration |
 | --- | --- |
-| Runtime definitions (46 unique keys) | `ServiceSettingDefinitions` plus shared `GrafanaLokiSettingDefinitions` and `OtlpSettingDefinitions`; product `Table` retains legacy/UI metadata for every key |
+| Runtime definitions (47 unique keys) | `ServiceSettingDefinitions` plus shared `GrafanaLokiSettingDefinitions` and `OtlpSettingDefinitions`; product `Table` retains legacy/UI metadata for every key |
 | Cross-key rules | `SettingCompositeValidator : IServiceSettingCompositeValidator` |
 | Integer Number semantics | `IntegerSettingConstraint : IServiceSettingValueConstraint` |
 | Store (single aggregate per service) | `EfCoreServiceSettingStore<IdentityDbContext>` over `IDbContextFactory<IdentityDbContext>` |
@@ -106,9 +106,9 @@ inputs with pinned verdicts captured from the retired validator's baseline, and 
   accessor, so neither a read nor a persisted update replaces the process's activated snapshot.
 - The activated snapshot is projected back onto the legacy colon-keyed configuration shape
   (`SharedSettingProjection`): every normalized key maps through
-  `SharedSettingKeys`, JSON values expand into `IConfiguration` sub-keys exactly like the legacy
-  snapshot path, and no consumer of `IConfiguration` had to change. Equivalence against the legacy
-  path is asserted key by key, including the JSON sub-keys.
+  `SharedSettingKeys`. JSON values normally expand into `IConfiguration` sub-keys.
+  `delegation.policy` remains a single JSON string at `Delegation:Policy` so deployment array
+  entries cannot restore deleted rules or extra scopes.
 - The configuration-version authority is the aggregate version (a `long`, narrowed once at the
   bootstrap boundary). The legacy-row migration renumbered a bridged deployment back to version 1
   regardless of the legacy `MAX(version)`; since the retirement there is no migration path at all —
@@ -118,6 +118,23 @@ inputs with pinned verdicts captured from the retired validator's baseline, and 
 - Fail-closed discipline is unchanged in shape: an incomplete, damaged, or undecryptable aggregate
   refuses activation without replacing an existing snapshot, reports key names and closed
   classification codes only, and never rolls a `Completed` installation back to `Pending`.
+
+### Delegation rules
+
+The admin console's callback and proxy panel edits the switch and rules together using
+the existing versioned settings API. Each rule has a source, target, tenant, role, explicit
+scope list and optional HTTPS role callback. Use a public URL without credentials. The
+policy is readable to settings administrators. Save and restart all instances to activate.
+Application trust and role confirmation are still separate requirements.
+See [ADR 0012](../adr/0012-access-token-delegation.md).
+
+On first upgrade keep the original `Delegation:Enabled` and indexed `Delegation:Rules`
+values available. Setup and legacy import accept the same inputs. A completed installation
+missing this key imports the deployment policy through the audited settings transaction.
+Invalid rules block activation. Check the rules before upgrade. Once persisted, the stored
+policy wins, including an explicit disable with an empty list. Without any input the
+default is disabled. Before rollback preserve the previous database snapshot and matching
+deployment settings. Older builds may reject the new key.
 
 ## Storage and updates
 

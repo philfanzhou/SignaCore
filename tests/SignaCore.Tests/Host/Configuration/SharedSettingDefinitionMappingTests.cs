@@ -30,6 +30,7 @@ public sealed partial class SharedSettingDefinitionMappingTests
         { "APP_TITLE", "app.title" },
         // ---- Callback policy ----
         { "Callback:AllowedDomains", "callback.allowed_domains" },
+        { "Delegation:Policy", "delegation.policy" },
         { "Callback:AllowPrivateAddresses", "callback.allow_private_addresses" },
         { "Callback:RequireHttps", "callback.require_https" },
         { "Callback:AdditionalCustomClaims", "callback.additional_custom_claims" },
@@ -94,6 +95,7 @@ public sealed partial class SharedSettingDefinitionMappingTests
         { "app.title", "String", false, true, "SignaCore" },
         // ---- Callback policy ----
         { "callback.allowed_domains", "Json", false, false, null },
+        { "delegation.policy", "Json", false, true, """{"enabled":false,"rules":[]}""" },
         { "callback.allow_private_addresses", "Boolean", false, true, "false" },
         { "callback.require_https", "Boolean", false, true, "false" },
         { "callback.additional_custom_claims", "Json", false, false, null },
@@ -288,6 +290,7 @@ public sealed partial class SharedSettingDefinitionMappingTests
     [InlineData("reverse_proxy.known_proxies", JsonValueKind.Array)]
     [InlineData("ldap.directories", JsonValueKind.Array)]
     [InlineData("sms.profiles", JsonValueKind.Object)]
+    [InlineData("delegation.policy", JsonValueKind.Object)]
     public void FixedRootJsonKeys_HaveTheRootKindConstraint(string key, JsonValueKind kind)
     {
         var constraint = SharedDefinitions[key].Constraints
@@ -362,6 +365,25 @@ public sealed partial class SharedSettingDefinitionMappingTests
             item.Key == CallbackAdditionalCustomClaimsSettingConstraint.SettingKey &&
             item.ErrorCode == ServiceSettingDefinitions.CallbackCustomClaimInvalidErrorCode);
         Assert.Equal(accepted, error is null);
+    }
+
+    [Theory]
+    [InlineData("reader", "read", "https://target.test/callback", true)]
+    [InlineData("Admin", "read", "https://target.test/callback", false)]
+    [InlineData("reader", "*", "https://target.test/callback", false)]
+    [InlineData("reader", "read", "http://target.test/callback", false)]
+    [InlineData("reader", "read", "https://target.test/callback", false, true)]
+    public void DelegationRejectsUnsafeOrAmbiguousGrants(string role, string scope, string callback, bool accepted, bool duplicate = false)
+    {
+        var values = CompleteRegistryValues();
+        var rule = new { source = "source", target = "target", tenant = "org", role, scopes = new[] { scope }, roleCallback = callback };
+        values[DelegationPolicy.Key] = System.Text.Json.JsonSerializer.Serialize(
+            new { enabled = true, rules = duplicate ? new[] { rule, rule } : new[] { rule } });
+        var result = new ServiceSettingDefinitionRegistry(
+                SharedSettingComposition.CreateDefinitionProviders(),
+                [new SettingCompositeValidator(isDevelopment: false)])
+            .Validate(values);
+        Assert.Equal(accepted, !result.Errors.Any(item => item.Key == DelegationPolicy.Key));
     }
 
     /// <summary>

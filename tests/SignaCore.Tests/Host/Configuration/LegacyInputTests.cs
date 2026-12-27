@@ -41,11 +41,11 @@ public class LegacyInputTests
         });
 
         // Exactly the four required keys came from the deployment; the other 42 keep the definition
-        // table's legacy defaults, so the complete candidate always covers all 46 keys (the retired
+        // table's legacy defaults, so the complete candidate always covers all 47 keys (the retired
         // loki.allow_insecure_http and ADR 0008 transport rows no longer exist).
         Assert.Equal(4, importedCount);
         Assert.Equal(ServiceSettingDefinitions.Table.Count, values.Count);
-        Assert.Equal(46, values.Count);
+        Assert.Equal(47, values.Count);
 
         // Deployment values are trimmed; defaults are untouched.
         Assert.Equal(BaseUrl, values[SystemSettingKeys.PublicBaseUrl]);
@@ -74,7 +74,7 @@ public class LegacyInputTests
     [Fact]
     public void Read_RebuildsJsonFromIndexedArrayKeys()
     {
-        var (values, _) = Read(RequiredOnly() .Concat(new Dictionary<string, string?>
+        var (values, _) = Read(RequiredOnly().Concat(new Dictionary<string, string?>
         {
             ["Sms:BypassPhones:0"] = "13800000000",
             ["Sms:BypassPhones:1"] = "13900000000"

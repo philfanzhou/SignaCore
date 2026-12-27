@@ -288,11 +288,11 @@ public class IdentityHttpEndpointsTests : IClassFixture<IdentityServerFixture>
     [InlineData("GET", "api/gateway/auth-capabilities")]
     [InlineData("POST", "oauth2/token")]
     [InlineData("POST", "oauth2/revoke")]
-     [InlineData("GET", "api/profile/wechat")]
-     [InlineData("POST", "api/profile/wechat")]
-     [InlineData("DELETE", "api/profile/wechat")]
-     [InlineData("POST", "api/profile/password")]
-     public void PublicRoutes_AreRegisteredExactlyOnce(string httpMethod, string routeTemplate)
+    [InlineData("GET", "api/profile/wechat")]
+    [InlineData("POST", "api/profile/wechat")]
+    [InlineData("DELETE", "api/profile/wechat")]
+    [InlineData("POST", "api/profile/password")]
+    public void PublicRoutes_AreRegisteredExactlyOnce(string httpMethod, string routeTemplate)
     {
         var endpoints = _fixture.Services
             .GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>()
@@ -637,8 +637,8 @@ public class IdentityHttpEndpointsTests : IClassFixture<IdentityServerFixture>
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: TestContext.Current.CancellationToken);
         var definitions = body.GetProperty("definitions").EnumerateArray().ToList();
 
-        // All 46 product keys, in the pinned order of the shared contract.
-        Assert.Equal(46, definitions.Count);
+        // All 47 product keys, in the pinned order of the shared contract.
+        Assert.Equal(47, definitions.Count);
         Assert.Equal(
             definitions.Select(item => item.GetProperty("key").GetString()).ToList(),
             definitions.Select(item => item.GetProperty("key").GetString())
@@ -765,7 +765,7 @@ public class IdentityHttpEndpointsTests : IClassFixture<IdentityServerFixture>
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(before + 1, body.GetProperty("version").GetInt64());
-        Assert.Equal(1, body.EnumerateObject().Count());
+        Assert.Single(body.EnumerateObject());
 
         using (var scope = _fixture.Services.CreateScope())
         {
@@ -785,7 +785,7 @@ public class IdentityHttpEndpointsTests : IClassFixture<IdentityServerFixture>
                 aggregate.UpdatedBy);
             var values = SharedSettingTestDatabase.ParseValues(aggregate);
             Assert.Equal("7", values["sms.max_sends_per_hour"]);
-            Assert.True(values["sms.otp_hmac_key"].StartsWith("sm:v1:", StringComparison.Ordinal));
+            Assert.StartsWith("sm:v1:", values["sms.otp_hmac_key"], StringComparison.Ordinal);
             Assert.DoesNotContain(canary, values["sms.otp_hmac_key"], StringComparison.Ordinal);
 
             // One key-only audit row per changed key on top of the installation's own audit set;

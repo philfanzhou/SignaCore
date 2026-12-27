@@ -1,3 +1,5 @@
+using System.Data;
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using ServiceMantle.Audit;
 using ServiceMantle.Bootstrap;
@@ -12,8 +14,6 @@ using SignaCore.Host.Bootstrap;
 using SignaCore.Host.Configuration;
 using SignaCore.Host.Installation;
 using SignaCore.Host.Migration;
-using System.Data.Common;
-using System.Data;
 
 namespace SignaCore.Host.Startup;
 
@@ -117,6 +117,11 @@ internal static class InstallationStartup
                     CurrentSnapshotAccessor: currentSnapshotAccessor,
                     PlaintextSetupCode: resolution.SetupCode?.Plaintext,
                     SetupCodeExpiresAt: resolution.SetupCode?.ExpiresAtUtc);
+            }
+
+            if (DelegationPolicy.HasLegacyInput(configuration))
+            {
+                await ImportDelegationAsync(db, configuration, masterKeyProvider, environment.IsDevelopment(), cancellationToken);
             }
 
             // The runtime snapshot authority is the shared loader: it reads the aggregate, decrypts
@@ -399,6 +404,47 @@ internal static class InstallationStartup
         }
 
         return (int)committedVersion.Value;
+    }
+
+    // The normalized policy is one unit. Never append deployment array elements to a stored rule.
+    internal static async Task ImportDelegationAsync(IdentityDbContext db, IConfiguration configuration,
+        IMasterKeyProvider masterKeyProvider, bool isDevelopment, CancellationToken cancellationToken)
+    {
+        await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            await using var transaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
+            var service = InstallationStores.ServiceIdValue;
+            var version = await SharedSettingAggregate.ReadVersionAsync(db, cancellationToken)
+                ?? throw new InvalidOperationException("A completed installation requires a settings aggregate.");
+            var json = await db.Database.SqlQuery<string>(
+                $"SELECT values_json AS \"Value\" FROM service_settings WHERE service_id = {service}")
+                .SingleAsync(cancellationToken);
+            using var stored = System.Text.Json.JsonDocument.Parse(json);
+            if (stored.RootElement.TryGetProperty(DelegationPolicy.Key, out _))
+            {
+                return;
+            }
+
+            var updates = new ServiceSettingUpdateService(
+                InstallationStores.ServiceId,
+                SharedSettingComposition.CreateRegistry(isDevelopment),
+                new EfCoreServiceSettingUpdateTransaction<IdentityDbContext>(db),
+                SharedSettingComposition.CreateRootKeySource(masterKeyProvider));
+            var result = await updates.UpdateAsync(
+                new ServiceSettingUpdateCommand(version,
+                    new Dictionary<string, string?> { [DelegationPolicy.Key] = DelegationPolicy.LegacyJson(configuration) },
+                    SharedSettingComposition.LegacyImportOperator),
+                cancellationToken);
+            if (!result.Succeeded)
+            {
+                throw new SettingsSnapshotException(
+                    "Delegation settings could not be imported. Check the rules and settings version before restarting.",
+                    [DelegationPolicy.Key]);
+            }
+            await transaction.CommitAsync(cancellationToken);
+        });
     }
 
     /// <summary>
