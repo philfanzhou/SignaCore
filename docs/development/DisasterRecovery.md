@@ -33,6 +33,12 @@ Secret settings are omitted. The command disables LDAP and Consul discovery, cle
 
 ## Controlled restart
 
+For backups taken after the delegation import, check the restored rules under callback
+and proxy settings and confirm the directed application trust before testing exchange.
+Do not re-enter legacy rule arrays. Backups predating import still require those inputs.
+Verify a permitted exchange and a denied exchange after restoring client credentials.
+See [delegation rules](SharedSettings.md#delegation-rules).
+
 - The tool creates `signacore.bootstrap.json` and `clients.json` without overwriting files. Protect both. Place the bootstrap alone at the protected installation path or set `Bootstrap__FilePath` to its absolute path. The client handoff is an array of `AppId` and `Secret` pairs for enabled confidential applications. Import each into its own authorized consumer's secret store. Do not distribute the whole file. Remove the handoff from temporary storage after confirming delivery.
 - Unset the recovery variables. Start one normal host with no obsolete bootstrap-app seed, isolated from production traffic. It generates fresh signing and management keys. Verify JWKS and clear old verifier caches. Restart and verify the new keys persist. Verify an old cookie, token and client secret fail, then exercise the original administrator password, ordinary sign-in and a new client secret. Check disabled accounts and forbidden scopes remain denied.
 - Reissue SMS, WeChat, directory and infrastructure credentials as needed, preserving account links and the original provider identity, SMS profile names and directory IDs. Generate a fresh OTP HMAC key when restoring SMS. Test SMS-only accounts separately before opening their access. Do not enable a bypass. Reconcile post-backup revocations, authorization changes and deletions before admitting traffic.

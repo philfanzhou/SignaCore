@@ -4,6 +4,10 @@ A confidential caller can act for an authenticated account at a single resource.
 
 ## Activation
 
+Manage delegation under the callback and proxy settings in the admin console. The
+database holds a versioned switch and rule list. Restart to activate changes. Existing
+deployments can supply the following legacy format for [one-time import](../development/SharedSettings.md#delegation-rules).
+
 The deployment can opt in to this restricted profile. It requires HTTPS for the issuer and role callback. Other grants retain their existing transport configuration. Only the token endpoint implements this profile. It is deliberately absent from the default discovery list.
 
 ```json

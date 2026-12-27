@@ -8,6 +8,7 @@ using SignaCore.Database.Repositories;
 using SignaCore.Domain;
 using SignaCore.Domain.Keys;
 using SignaCore.Domain.Services;
+using SignaCore.Host.Configuration;
 
 namespace SignaCore.Host.Services;
 
@@ -19,18 +20,9 @@ public sealed class AccessTokenDelegation(
 {
     public const string Grant = "urn:ietf:params:oauth:grant-type:token-exchange";
     public const string AccessToken = "urn:ietf:params:oauth:token-type:access_token";
-    public bool Enabled => configuration.GetValue<bool>("Delegation:Enabled");
+    private readonly DelegationPolicy policy = DelegationPolicy.Read(configuration);
+    public bool Enabled => policy.Enabled;
     public sealed record Issued(string Token, int Lifetime, string Scope);
-    public sealed class Rule
-    {
-        public string Source { get; set; } = "";
-        public string Target { get; set; } = "";
-        public string Tenant { get; set; } = "";
-        public string? RoleCallback { get; set; }
-        public string Role { get; set; } = "";
-        public string[] Scopes { get; set; } = [];
-    }
-
     public static bool ValidForm(IFormCollection form) =>
         form.All(f => f.Value.Count == 1 && f.Key is "grant_type" or "subject_token"
             or "subject_token_type" or "requested_token_type" or "audience")
@@ -44,7 +36,7 @@ public sealed class AccessTokenDelegation(
         if (!Enabled || source.ClientType != OidcClientType.Confidential || !source.IsActive
             || source.AppId == audience || audience == jwt.Audience
             || !Uri.TryCreate(jwt.Issuer, UriKind.Absolute, out var issuer) || issuer.Scheme != "https") return null;
-        var rules = configuration.GetSection("Delegation:Rules").Get<Rule[]>() ?? [];
+        var rules = policy.Rules;
         var matches = rules.Where(r => r.Source == source.AppId && r.Target == audience).ToList();
         if (matches.Count != 1) return null;
         var rule = matches[0];
@@ -66,10 +58,15 @@ public sealed class AccessTokenDelegation(
         {
             handler.ValidateToken(raw, new TokenValidationParameters
             {
-                RequireSignedTokens = true, ValidateIssuerSigningKey = true, IssuerSigningKeys = keys.GetValidationKeys(),
-                ValidTypes = [JwtTokenService.AccessTokenType], ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
-                ValidIssuer = jwt.Issuer, ValidAudience = JwtTokenService.ResolveAudience(source, jwt),
-                IgnoreTrailingSlashWhenValidatingAudience = false, ClockSkew = TimeSpan.Zero
+                RequireSignedTokens = true,
+                ValidateIssuerSigningKey = true,
+                IssuerSigningKeys = keys.GetValidationKeys(),
+                ValidTypes = [JwtTokenService.AccessTokenType],
+                ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
+                ValidIssuer = jwt.Issuer,
+                ValidAudience = JwtTokenService.ResolveAudience(source, jwt),
+                IgnoreTrailingSlashWhenValidatingAudience = false,
+                ClockSkew = TimeSpan.Zero
             }, out var validated);
             token = (JwtSecurityToken)validated;
         }
@@ -95,12 +92,16 @@ public sealed class AccessTokenDelegation(
         string scope = string.Join(' ', rule.Scopes.Distinct(StringComparer.Ordinal));
         var payload = new JwtPayload(jwt.Issuer, audience, [], now, now.AddSeconds(lifetime), now)
         {
-            ["sub"] = subject, ["jti"] = Guid.NewGuid().ToString("N"), ["client_id"] = source.AppId,
+            ["sub"] = subject,
+            ["jti"] = Guid.NewGuid().ToString("N"),
+            ["client_id"] = source.AppId,
             ["act"] = new Dictionary<string, string> { ["sub"] = source.AppId },
-            ["role"] = rule.Role, ["tenant_id"] = rule.Tenant, ["scope"] = scope
+            ["role"] = rule.Role,
+            ["tenant_id"] = rule.Tenant,
+            ["scope"] = scope
         };
         var header = new JwtHeader(new SigningCredentials(keys.GetCurrentKey(), SecurityAlgorithms.RsaSha256))
-            { ["typ"] = JwtTokenService.AccessTokenType };
+        { ["typ"] = JwtTokenService.AccessTokenType };
         logger.LogInformation("Delegation granted from {Source} to {Target}", rule.Source, rule.Target);
         return new(handler.WriteToken(new JwtSecurityToken(header, payload)), lifetime, scope);
     }

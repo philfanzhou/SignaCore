@@ -37,6 +37,8 @@ Login and logout go through the management bearer session (`POST /api/admin/sess
 
 Composables own session, user, application, application-access, OIDC, token, and settings state. Mutations expose loading state, prevent duplicate submission, show actionable errors, and refresh only the affected data. API errors are presented without exposing raw server internals.
 
+The callback and proxy panel edits `delegation.policy` through a switch and a list of rules. Use the same draft, discard, version conflict and restart behavior as other settings. Removing a rule does not change the separate application trust record.
+
 ## Accessibility and responsive behavior
 
 Interactive controls require labels and visible focus. Modals trap focus and support Escape. Status must not rely on color alone. Desktop tables collapse into usable narrow-screen layouts without horizontal loss of critical actions.

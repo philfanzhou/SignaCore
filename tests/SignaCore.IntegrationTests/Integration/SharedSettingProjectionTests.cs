@@ -1,6 +1,11 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using ServiceMantle.Audit;
 using ServiceMantle.Configuration;
+using SignaCore.Domain.Keys;
+using SignaCore.Host.Configuration;
+using SignaCore.Host.Startup;
 using Xunit;
 
 namespace SignaCore.Tests.Integration;
@@ -32,7 +37,7 @@ public sealed class SharedSettingProjectionTests : IClassFixture<IdentityServerF
         var service = _fixture.Services.GetRequiredService<ServiceSettingQueryService>();
         var definitions = service.GetDefinitions();
 
-        Assert.Equal(46, definitions.Count);
+        Assert.Equal(47, definitions.Count);
         Assert.Equal(
             definitions.Select(definition => definition.Key).Order(StringComparer.Ordinal),
             definitions.Select(definition => definition.Key));
@@ -115,6 +120,52 @@ public sealed class SharedSettingProjectionTests : IClassFixture<IdentityServerF
         Assert.True(hmacKey.IsSensitive);
         Assert.True(hmacKey.HasValue);
         Assert.Null(hmacKey.Value);
+    }
+
+    [Fact]
+    public async Task LegacyDelegationIsImportedOnceAndAnExplicitDisableSurvivesRestart()
+    {
+        await using var fixture = new IdentityServerFixture();
+        await fixture.InitializeAsync();
+        using var scope = fixture.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var ct = TestContext.Current.CancellationToken;
+        var db = services.GetRequiredService<SignaCore.Database.IdentityDbContext>();
+        var master = services.GetRequiredService<IMasterKeyProvider>();
+        var query = services.GetRequiredService<ServiceSettingQueryService>();
+        var legacy = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Delegation:Enabled"] = "true",
+            ["Delegation:Rules:0:Source"] = "client",
+            ["Delegation:Rules:0:Target"] = "resource",
+            ["Delegation:Rules:0:Tenant"] = "tenant",
+            ["Delegation:Rules:0:Role"] = "reader",
+            ["Delegation:Rules:0:Scopes:0"] = "docs.read"
+        }).Build();
+        await db.Database.ExecuteSqlRawAsync(
+            """UPDATE service_settings SET values_json = json_remove(values_json, '$."delegation.policy"')""", ct);
+        await InstallationStartup.ImportDelegationAsync(db, legacy, master, true, ct);
+        var imported = await query.GetCurrentAsync(ct);
+        Assert.True(imported.Succeeded);
+        var policy = imported.Values.Single(item => item.Key == DelegationPolicy.Key);
+        Assert.Equal(ServiceSettingValueSource.Persisted, policy.Source);
+        Assert.Contains("docs.read", policy.Value);
+
+        await using (var transaction = await db.Database.BeginTransactionAsync(ct))
+        {
+            var update = await services.GetRequiredService<ServiceSettingUpdateService>().UpdateAsync(
+                DelegationPolicy.NormalizeReset(new ServiceSettingUpdateCommand(imported.Version!.Value,
+                    new Dictionary<string, string?> { [DelegationPolicy.Key] = null }, Operator)), ct);
+            Assert.True(update.Succeeded);
+            await transaction.CommitAsync(ct);
+        }
+
+        await InstallationStartup.ImportDelegationAsync(db, legacy, master, true, ct);
+        var current = await query.GetCurrentAsync(ct);
+        Assert.Equal(imported.Version + 1, current.Version);
+        var disabled = current.Values.Single(item => item.Key == DelegationPolicy.Key);
+        Assert.Equal(ServiceSettingValueSource.Persisted, disabled.Source);
+        Assert.Equal(DelegationPolicy.Disabled, disabled.Value);
     }
 
     private static Dictionary<string, string?> SeedChanges() => new()

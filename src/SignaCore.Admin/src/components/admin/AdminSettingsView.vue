@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import DelegationPolicyEditor from "./DelegationPolicyEditor.vue";
 import AdminBootstrapSettingsPanel from "./AdminBootstrapSettingsPanel.vue";
 import {
   useAdminSettings,
@@ -386,6 +387,11 @@ function validationErrorKey(error: AdminSettingValidationError) {
                 Undo removal</button
               >
             </div>
+            <DelegationPolicyEditor
+              v-else-if="setting.key === 'delegation.policy'"
+              v-model="settingsDraft[setting.key]"
+              :disabled="settingsSaving"
+            />
             <label v-else class="setting-row">
               <span>
                 <b>{{ settingLabel(setting) }}</b>

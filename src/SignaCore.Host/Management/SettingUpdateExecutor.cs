@@ -4,6 +4,7 @@ using Npgsql;
 using ServiceMantle.Configuration;
 using ServiceMantle.Persistence.Relational.Stores;
 using SignaCore.Database;
+using SignaCore.Host.Configuration;
 using SignaCore.Host.Installation;
 using System.Data;
 
@@ -28,6 +29,7 @@ internal static class SettingUpdateExecutor
         ServiceSettingUpdateCommand command,
         CancellationToken cancellationToken)
     {
+        command = DelegationPolicy.NormalizeReset(command);
         // A fresh scope per request: the shared registry and the root-key source are resolved from
         // it, but the update transaction is bound to this executor's own context — resolving the
         // scoped update service would bind the update to the host's retrying business context.
