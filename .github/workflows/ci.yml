@@ -735,7 +735,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     env:
       RUN_SIGNACORE_DATABASE_CONTRACTS: 'true'
       TESTCONTAINERS_RYUK_DISABLED: 'true'
@@ -767,7 +767,7 @@ jobs:
 
       - name: Run database contract shard ${{ matrix.shard }}
         run: |
-          node .github/scripts/run_database_contract_shards.mjs --project tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj --shards 4 --shard ${{ matrix.shard }} --results-directory reports
+          node .github/scripts/run_database_contract_shards.mjs --project tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj --shards 6 --shard ${{ matrix.shard }} --weights .github/scripts/database-contract-shard-weights.json --results-directory reports
 
       - name: Upload database contract shard results
         if: always()
@@ -795,7 +795,7 @@ jobs:
 
       - name: Verify OIDC matrix results
         if: ${{ !cancelled() }}
-        run: python3 .github/scripts/verify_oidc_matrix.py reports --shards 4
+        run: python3 .github/scripts/verify_oidc_matrix.py reports --shards 6
 
       - name: Enforce shard results
         if: ${{ always() }}

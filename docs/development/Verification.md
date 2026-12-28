@@ -57,19 +57,24 @@ provider matrix and uploads test results. Every job that sets up the .NET SDK en
 
 The `Database Contract Matrix` check runs for pull requests targeting `main` and pushes to `main`,
 in parallel with `Build & Test`. `Protect main` requires this exact check name, and release
-publishing still waits for both jobs. It is an aggregation gate over four parallel
+publishing still waits for both jobs. It is an aggregation gate over six parallel
 `Database contract shard N` jobs; each shard job has a **20-minute hard timeout**, enables
 PostgreSQL contracts with `RUN_SIGNACORE_DATABASE_CONTRACTS=true`, and runs one shard through
 [`run_database_contract_shards.mjs`](../../.github/scripts/run_database_contract_shards.mjs). The
 script keeps the historical selection filter — `DatabaseContractTests` plus the
 installation-adoption, migration-gate and key-ring contract tests — discovers the built test
-project, and balances selected classes across the four `reports/database-contract-shard-N/`
-report directories. A fully selected class uses a class filter; a partially selected class uses
+project, and balances selected test units across the six `reports/database-contract-shard-N/`
+report directories using the recorded class and method durations in
+[`database-contract-shard-weights.json`](../../.github/scripts/database-contract-shard-weights.json).
+Classes listed under `splitClasses` in that file become method-level units so a long class cannot
+set the wall time of one shard; classes or methods without a recorded weight fall back to a
+per-test estimate. Refresh the weights from a passing main CI run when tests are added, removed or
+materially changed. A fully selected class uses a class filter; a partially selected class uses
 one method filter per selected method. Before execution each shard verifies its filter against
 the discovered inventory.
 
-The aggregation job downloads the four shard artifacts and runs the Python standard-library
-[result validator](../../.github/scripts/verify_oidc_matrix.py) with `--shards 4`. The validator
+The aggregation job downloads the six shard artifacts and runs the Python standard-library
+[result validator](../../.github/scripts/verify_oidc_matrix.py) with `--shards 6`. The validator
 requires exactly one readable `signacore-database-contracts.trx` report in each
 `reports/database-contract-shard-N/` directory and no other reports under `reports/`. It checks
 result/definition correspondence, unique result IDs, successful run summaries and consistent
@@ -98,7 +103,7 @@ Run the synthetic positive/negative acceptance tests without containers:
 ```bash
 python3 -m unittest discover -s .github/scripts -p 'test_verify_oidc_matrix.py' -v
 python3 .github/scripts/verify_oidc_matrix.py reports
-python3 .github/scripts/verify_oidc_matrix.py reports --shards 4
+python3 .github/scripts/verify_oidc_matrix.py reports --shards 6
 ```
 
 CI runs these self-tests in the `Frontend and static checks` job. The validator runs after a test
