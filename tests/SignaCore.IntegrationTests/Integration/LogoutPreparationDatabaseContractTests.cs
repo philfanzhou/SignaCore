@@ -40,7 +40,7 @@ public sealed class LogoutPreparationDatabaseContractTests
     public async Task Prepare_EveryBoundaryHonorsOriginalCancellationAndPairsPersistedFacts(string provider)
     {
         await using var harness = await Harness.Create(provider);
-        foreach (var boundary in new[] { "refresh", "keys", "uri", "stage", "audit", "save-before", "save", "cleanup" })
+        foreach (var boundary in new[] { "uri", "stage", "audit", "save-before", "save", "cleanup" })
         foreach (var cancelled in new[] { false, true })
         foreach (var outcome in new[] { "return", "throw", "internal-cancel" })
         {
@@ -379,7 +379,7 @@ public sealed class LogoutPreparationDatabaseContractTests
         private RsaSecurityKey Key => new(rsa) { KeyId = "logout-contract-key" };
         public RsaSecurityKey GetCurrentKey() => Key;
         public IReadOnlyList<SecurityKey> GetValidationKeys() => [Key];
-        public Task RefreshKeysAsync(CancellationToken cancellationToken = default) { fault.Complete("refresh"); return Task.CompletedTask; }
+        public Task RefreshKeysAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<IReadOnlyList<RsaSecurityKey>> GetLogoutHintValidationKeysAsync(CancellationToken cancellationToken = default) { fault.Complete("keys"); return Task.FromResult<IReadOnlyList<RsaSecurityKey>>([Key]); }
         public Task<IReadOnlyList<RsaSecurityKey>> GetValidKeysAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<RsaSecurityKey>>([Key]);
         public Task<bool> NeedsKeyRotationAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);

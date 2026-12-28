@@ -12,6 +12,7 @@ public class PasswordValidator : IIdentityValidator
     private readonly ILoginAttemptRepository _loginAttemptRepository;
     private readonly IPasswordHasher _passwordHasher;
     private readonly PasswordDecoyHash _decoyHash;
+    private readonly BcryptWorkGate _bcryptGate;
     private readonly ILogger<PasswordValidator> _logger;
 
     public PasswordValidator(
@@ -20,7 +21,8 @@ public class PasswordValidator : IIdentityValidator
         ILoginAttemptRepository loginAttemptRepository,
         IPasswordHasher passwordHasher,
         PasswordDecoyHash decoyHash,
-        ILogger<PasswordValidator> logger)
+        ILogger<PasswordValidator> logger,
+        BcryptWorkGate bcryptGate)
     {
         _passwordCredentialRepository = passwordCredentialRepository;
         _accountRepository = accountRepository;
@@ -28,6 +30,26 @@ public class PasswordValidator : IIdentityValidator
         _passwordHasher = passwordHasher;
         _decoyHash = decoyHash;
         _logger = logger;
+        _bcryptGate = bcryptGate;
+    }
+
+    /// <summary>Standalone construction with a private gate; DI injects the shared singleton.</summary>
+    public PasswordValidator(
+        IPasswordCredentialRepository passwordCredentialRepository,
+        IAccountRepository accountRepository,
+        ILoginAttemptRepository loginAttemptRepository,
+        IPasswordHasher passwordHasher,
+        PasswordDecoyHash decoyHash,
+        ILogger<PasswordValidator> logger)
+        : this(
+            passwordCredentialRepository,
+            accountRepository,
+            loginAttemptRepository,
+            passwordHasher,
+            decoyHash,
+            logger,
+            new BcryptWorkGate())
+    {
     }
 
     public string GrantType => IdentityConstants.GrantTypePassword;
@@ -46,7 +68,7 @@ public class PasswordValidator : IIdentityValidator
             // The decoy verification keeps the locked-out branch on the same BCrypt workload as the
             // wrong-password branch, so the failure timing does not reveal the account state. Its
             // result is deliberately discarded: the lockout decision was already made.
-            _ = _passwordHasher.VerifyPassword(request.Password, _decoyHash.Value);
+            _ = await VerifyAsync(request.Password, _decoyHash.Value, request.CancellationToken);
             _logger.LogWarning(
                 "Password validation failed: account is locked out, Username={Username}, LockoutUntil={LockoutUntil}",
                 LogValueSanitizer.Sanitize(request.Username), loginAttempt.LockoutUntil);
@@ -58,7 +80,7 @@ public class PasswordValidator : IIdentityValidator
 
         if (credential == null)
         {
-            _ = _passwordHasher.VerifyPassword(request.Password, _decoyHash.Value);
+            _ = await VerifyAsync(request.Password, _decoyHash.Value, request.CancellationToken);
             _logger.LogWarning("Password validation failed: username not found, Username={Username}",
                 LogValueSanitizer.Sanitize(request.Username));
             return ValidationResult.Failure("Wrong username or password");
@@ -67,13 +89,13 @@ public class PasswordValidator : IIdentityValidator
         var account = await _accountRepository.GetByIdAsync(credential.AccountId, request.CancellationToken);
         if (account == null || !account.IsActive)
         {
-            _ = _passwordHasher.VerifyPassword(request.Password, _decoyHash.Value);
+            _ = await VerifyAsync(request.Password, _decoyHash.Value, request.CancellationToken);
             _logger.LogWarning("Password validation failed: account not found or disabled, Username={Username}",
                 LogValueSanitizer.Sanitize(request.Username));
             return ValidationResult.Failure("Account is disabled");
         }
 
-        if (!_passwordHasher.VerifyPassword(request.Password, credential.PasswordHash))
+        if (!await VerifyAsync(request.Password, credential.PasswordHash, request.CancellationToken))
         {
             _logger.LogWarning("Password validation failed: wrong password, Username={Username}",
                 LogValueSanitizer.Sanitize(request.Username));
@@ -99,4 +121,9 @@ public class PasswordValidator : IIdentityValidator
             LogValueSanitizer.Sanitize(request.Username));
         return result;
     }
+
+    private Task<bool> VerifyAsync(string password, string hash, CancellationToken cancellationToken) =>
+        _bcryptGate.RunAsync(
+            () => _passwordHasher.VerifyPassword(password, hash),
+            cancellationToken);
 }

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -98,72 +99,43 @@ public class IdentityHttpEndpointsTests : IClassFixture<IdentityServerFixture>
     [Theory]
     [InlineData(WellKnownEndpoints.Jwks)]
     [InlineData(WellKnownEndpoints.JwksJson)]
-    public async Task JwksEndpoint_ClientCancellation_ReachesKeyReadWithoutReturningPartialResponse(string path)
+    public async Task JwksEndpoint_ServesInMemorySnapshotWithCacheHeadersAndConditionalNotModified(string path)
     {
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var observed = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource<IReadOnlyList<RsaSecurityKey>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        IHttpContextAccessor? accessor = null;
+        using var rsa = RSA.Create(2048);
+        var signingKey = new RsaSecurityKey(rsa) { KeyId = "snapshot-jwks-key" };
         var keys = new Mock<IKeyManager>();
-        keys.SetupGet(manager => manager.InitializationCompleted).Returns(Task.CompletedTask);
+        IReadOnlyList<SecurityKey> snapshot = new SecurityKey[] { signingKey };
+        keys.Setup(manager => manager.GetValidationKeys()).Returns(snapshot);
         keys.Setup(manager => manager.GetValidKeysAsync(It.IsAny<CancellationToken>()))
-            .Returns(async (CancellationToken ct) =>
-            {
-                var context = Assert.IsAssignableFrom<HttpContext>(accessor!.HttpContext);
-                Assert.Equal(context.RequestAborted, ct);
-                Assert.False(context.Response.HasStarted);
-                started.TrySetResult(ct);
-                try
-                {
-                    return await release.Task.WaitAsync(ct);
-                }
-                catch (OperationCanceledException)
-                {
-                    observed.TrySetResult(ct);
-                    throw;
-                }
-            });
+            .ThrowsAsync(new InvalidOperationException("JWKS must not read keys asynchronously."));
         using var factory = _fixture.WithTestServices(services =>
         {
-            services.AddHttpContextAccessor();
-            services.AddSingleton<IKeyManager>(provider =>
-            {
-                accessor = provider.GetRequiredService<IHttpContextAccessor>();
-                return keys.Object;
-            });
+            services.AddSingleton<IKeyManager>(keys.Object);
         });
-        // Exercise an actual connection abort; TestServer can still deliver the middleware's
-        // error response after its request token is cancelled.
-        factory.UseKestrel(0);
         using var http = factory.CreateClient();
-        // The production listener binds all interfaces; a client needs a concrete loopback target.
-        http.BaseAddress = new UriBuilder(http.BaseAddress!) { Host = IPAddress.Loopback.ToString() }.Uri;
-        var response = http.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, cancellation.Token);
-        try
-        {
-            if (await Task.WhenAny(started.Task, response).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken) == response)
-            {
-                using var unexpected = await response;
-                Assert.Fail($"JWKS completed before key read: HTTP {(int)unexpected.StatusCode}.");
-            }
-            var requestToken = await started.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-            Assert.True(requestToken.CanBeCanceled);
-            Assert.False(response.IsCompleted);
-            cancellation.Cancel();
 
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await response);
-            Assert.Equal(requestToken,
-                await observed.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
-            Assert.True(requestToken.IsCancellationRequested);
-            keys.Verify(manager => manager.GetValidKeysAsync(requestToken), Times.Once);
-        }
-        finally
+        var first = await http.GetAsync(path, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.NotNull(first.Headers.ETag);
+        Assert.False(string.IsNullOrWhiteSpace(first.Headers.ETag!.Tag));
+        Assert.True(first.Headers.CacheControl?.Public);
+        Assert.Equal(TimeSpan.FromSeconds(60), first.Headers.CacheControl?.MaxAge);
+        var body = await first.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        using (var document = JsonDocument.Parse(body))
         {
-            // Release the server even if a regression drops the token, so a failing test cannot
-            // leave its intentionally suspended key read alive during fixture disposal.
-            release.TrySetResult(Array.Empty<RsaSecurityKey>());
+            var published = Assert.Single(document.RootElement.GetProperty("keys").EnumerateArray());
+            Assert.Equal("snapshot-jwks-key", published.GetProperty("kid").GetString());
         }
+
+        using var conditional = new HttpRequestMessage(HttpMethod.Get, path);
+        conditional.Headers.TryAddWithoutValidation("If-None-Match", first.Headers.ETag.Tag);
+        using var notModified = await http.SendAsync(conditional, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NotModified, notModified.StatusCode);
+        Assert.Equal(first.Headers.ETag.Tag, notModified.Headers?.ETag?.Tag);
+
+        keys.Verify(manager => manager.GetValidationKeys(), Times.Exactly(2));
+        keys.Verify(manager => manager.GetValidKeysAsync(It.IsAny<CancellationToken>()), Times.Never);
+        keys.Verify(manager => manager.GetLogoutHintValidationKeysAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
     /// <summary>

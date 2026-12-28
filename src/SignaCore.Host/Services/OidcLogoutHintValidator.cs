@@ -51,6 +51,31 @@ internal static class OidcLogoutHintValidator
     }
 
     /// <summary>
+    /// Reads the header <c>kid</c> of an untrusted token without verifying anything, so a caller
+    /// can decide whether the presented key is absent from the in-memory snapshot and a forced
+    /// refresh is warranted. Returns false for a malformed token or a missing header.
+    /// </summary>
+    public static bool TryReadKeyId(string token, out string? keyId)
+    {
+        keyId = null;
+        var handler = new JwtSecurityTokenHandler { MapInboundClaims = false };
+        if (!handler.CanReadToken(token))
+        {
+            return false;
+        }
+
+        try
+        {
+            keyId = handler.ReadJwtToken(token).Header.Kid;
+            return !string.IsNullOrEmpty(keyId);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Whether the hint validates for the given audience. The output ids are
     /// <see cref="Guid.Empty"/> on every failure path.
     /// </summary>

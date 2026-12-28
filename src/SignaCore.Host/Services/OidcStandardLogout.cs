@@ -120,9 +120,19 @@ public sealed class OidcStandardLogout(
             return Fail("id_token_hint_audience");
         }
 
-        await keyManager.RefreshKeysAsync(cancellationToken);
+        // The logout-hint set is read from the in-memory snapshot without a database read or
+        // private-key decryption; an unknown kid triggers the throttled forced reconcile below.
         cancellationToken.ThrowIfCancellationRequested();
-        var keys = await keyManager.GetLogoutHintValidationKeysAsync(cancellationToken);
+        var keys = keyManager.GetLogoutHintValidationKeys();
+        if (OidcLogoutHintValidator.TryReadKeyId(idTokenHint, out var hintKeyId)
+            && !keys.Any(key => string.Equals(key.KeyId, hintKeyId, StringComparison.Ordinal)))
+        {
+            // The forced reconcile re-reads and decrypts the database key ring before the
+            // snapshot read below.
+            await keyManager.ForceRefreshKeysAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            keys = keyManager.GetLogoutHintValidationKeys();
+        }
         cancellationToken.ThrowIfCancellationRequested();
 
         await using var scope = scopeFactory.CreateAsyncScope();

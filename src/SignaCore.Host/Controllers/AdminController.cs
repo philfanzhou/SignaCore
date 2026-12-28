@@ -562,7 +562,8 @@ public class AdminController : ControllerBase
         [FromServices] IManagementAuditWriter auditWriter,
         [FromServices] IdentityDbContext dbContext,
         [FromServices] IRefreshTokenFamilyStore refreshTokenFamilyStore,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        [FromServices] AppSecretVerificationCache? secretCache = null)
     {
         // Validated before the transaction opens: the check depends only on the submitted URL,
         // and holding a database transaction across its DNS resolution would be wrong.
@@ -580,6 +581,7 @@ public class AdminController : ControllerBase
             }
         }
 
+        string? canonicalAppId = null;
         var result = await dbContext.ExecuteTransactionalAsync(async (transaction, operationToken) =>
         {
             // EV-09 needs the row lock before the family revocation below: a code issuance, a
@@ -593,6 +595,8 @@ public class AdminController : ControllerBase
                 await transaction.RollbackAsync(operationToken);
                 return false;
             }
+
+            canonicalAppId = app.AppId;
 
             if (validatedCallbackUrl is null)
             {
@@ -637,6 +641,7 @@ public class AdminController : ControllerBase
             return NotFound(new ErrorResponse("App not found."));
         }
 
+        secretCache?.Invalidate(canonicalAppId ?? appId);
         return Ok(new OperationResponse(true, "Callback configuration updated."));
     }
 
@@ -647,7 +652,8 @@ public class AdminController : ControllerBase
         [FromServices] IAppRegistrationRepository appRegistrationRepository,
         [FromServices] IUnitOfWork unitOfWork,
         [FromServices] IManagementAuditWriter auditWriter,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        [FromServices] AppSecretVerificationCache? secretCache = null)
     {
         var app = await appRegistrationRepository.GetByAppIdAsync(appId, cancellationToken);
         if (app == null)
@@ -682,6 +688,7 @@ public class AdminController : ControllerBase
                 "Deactivate it and retry after retention cleanup removes them."));
         }
 
+        secretCache?.Invalidate(app.AppId);
         return Ok(new OperationResponse(true, "App deleted."));
     }
 
@@ -1014,7 +1021,8 @@ public class AdminController : ControllerBase
         [FromServices] IManagementAuditWriter auditWriter,
         [FromServices] IdentityDbContext dbContext,
         [FromServices] IRefreshTokenFamilyStore refreshTokenFamilyStore,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [FromServices] AppSecretVerificationCache? secretCache = null)
     {
         var result = await dbContext.ExecuteTransactionalAsync<IActionResult?>(async (transaction, operationToken) =>
         {
@@ -1092,6 +1100,7 @@ public class AdminController : ControllerBase
                 operationToken);
             await unitOfWork.SaveChangesAsync(operationToken);
             await transaction.CommitAsync(operationToken);
+            secretCache?.Invalidate(app.AppId);
             return Ok(Describe(app, issuedAppSecret));
         }, cancellationToken);
 
@@ -1734,7 +1743,8 @@ public class AdminController : ControllerBase
         [FromServices] IAppRegistrationRepository appRegistrationRepository,
         [FromServices] IUnitOfWork unitOfWork,
         [FromServices] IManagementAuditWriter auditWriter,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        [FromServices] AppSecretVerificationCache? secretCache = null)
     {
         var app = await appRegistrationRepository.GetByAppIdAsync(appId, cancellationToken);
         if (app == null)
@@ -1760,6 +1770,7 @@ public class AdminController : ControllerBase
             $"Admin reset the application secret for {app.AppName}",
             cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
+        secretCache?.Invalidate(app.AppId);
 
         return Ok(new AdminCreateAppResponse(
             app.AppId,

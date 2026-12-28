@@ -51,7 +51,7 @@ public sealed class AccessTokenDelegation(
             || !await database.AppExchangeTrusts.AsNoTracking().AnyAsync(t => t.AppRegistrationId == target.Id
                 && t.SourceAppRegistrationId == source.Id && t.AllowDelegation, ct)) return null;
 
-        await keys.RefreshKeysAsync(ct);
+        await keys.EnsureSigningKeyAsync(ct);
         var handler = new JwtSecurityTokenHandler { MapInboundClaims = false };
         JwtSecurityToken token;
         try

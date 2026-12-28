@@ -20,6 +20,16 @@ Primary interface: /api/gateway/users.
 
 Relevant tables: accounts, user_logins, and password_credentials. PostgreSQL migrations live in Database, while SQLite uses its provider-specific migration assembly.
 
+## Application authentication and batch bounds
+
+`GatewayValidationService` verifies the application secret with BCrypt under a shared concurrency
+gate. A successful verification of an `(appId, secret)` pair is cached for 30 seconds together with
+the secret hash it was verified against, so repeated gateway and confidential-client requests skip
+BCrypt. Every request still reads the live application registration, so a deactivated application,
+an expired callback registration and a rotated secret take effect immediately. The batch lookup
+`POST /api/gateway/users/batch` accepts at most `IdentityConstants.MaxGatewayBatchUserIds` (200)
+user ids and a 64 KiB request body.
+
 ## Design constraints
 
 - Domain code does not depend on the web host.

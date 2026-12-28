@@ -48,8 +48,44 @@ public class LoginHistoryRepository : ILoginHistoryRepository
         DateTimeOffset cutoff,
         CancellationToken cancellationToken = default)
     {
-        return await _dbContext.LoginHistories
-            .Where(h => h.CreatedAt < cutoff)
-            .ExecuteDeleteAsync(cancellationToken);
+        // Keyset-batched deletion: each batch deletes at most CleanupBatchSize rows in its own
+        // short statement, and one call runs at most CleanupMaxBatchesPerRound batches. The first
+        // cleanup after a long deployment therefore never opens a multi-million-row transaction.
+        var total = 0;
+        DateTimeOffset? cursor = null;
+        for (var batch = 0; batch < IdentityConstants.CleanupMaxBatchesPerRound; batch++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var query = _dbContext.LoginHistories
+                .AsNoTracking()
+                .Where(history => history.CreatedAt < cutoff);
+            if (cursor.HasValue)
+            {
+                var cursorValue = cursor.Value;
+                query = query.Where(history => history.CreatedAt >= cursorValue);
+            }
+
+            var batchRows = await query
+                .OrderBy(history => history.CreatedAt)
+                .Select(history => new { history.Id, history.CreatedAt })
+                .Take(IdentityConstants.CleanupBatchSize)
+                .ToListAsync(cancellationToken);
+            if (batchRows.Count == 0)
+            {
+                break;
+            }
+
+            var ids = batchRows.Select(row => row.Id).ToList();
+            total += await _dbContext.LoginHistories
+                .Where(history => ids.Contains(history.Id))
+                .ExecuteDeleteAsync(cancellationToken);
+            cursor = batchRows[^1].CreatedAt;
+            if (batchRows.Count < IdentityConstants.CleanupBatchSize)
+            {
+                break;
+            }
+        }
+
+        return total;
     }
 }

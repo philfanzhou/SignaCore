@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
 using ServiceMantle.Audit;
 using ServiceMantle.Bootstrap;
 using ServiceMantle.Health;
@@ -670,14 +671,9 @@ app.Use(async (context, next) =>
 });
 
 // ---- JWKS Rate Limiting ----
-var jwksRateLimiter = new System.Threading.RateLimiting.FixedWindowRateLimiter(
-    new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
-    {
-        PermitLimit = 60,
-        Window = TimeSpan.FromSeconds(60),
-        QueueProcessingOrder = System.Threading.RateLimiting.QueueProcessingOrder.OldestFirst,
-        QueueLimit = 0
-    });
+// The budget is partitioned per client IP: 60 requests per 60-second fixed window each, so one
+// noisy caller cannot exhaust key distribution for all downstream services and probes.
+var jwksRateLimiter = new JwksRateLimiter();
 
 var lifetime = app.Services.GetRequiredService<IHostApplicationLifetime>();
 lifetime.ApplicationStopping.Register(() =>
@@ -690,7 +686,7 @@ app.Use(async (context, next) =>
 {
     if (WellKnownEndpoints.IsJwks(context.Request.Path.Value ?? string.Empty))
     {
-        var lease = await jwksRateLimiter.AcquireAsync(permitCount: 1, context.RequestAborted);
+        var lease = await jwksRateLimiter.AcquireAsync(context);
         if (!lease.IsAcquired)
         {
             app.Logger.LogWarning(
@@ -734,11 +730,24 @@ app.MapGet(WellKnownEndpoints.OauthAuthorizationServer, BuildDiscoveryDocument);
 // One handler, two routes. Discovery advertises WellKnownEndpoints.Jwks; the .json alias exists
 // because that is what operators and hand-configured validators try first, and a 404 from a key
 // endpoint reads as "no keys published". See WellKnownEndpoints for why the alias is kept.
-async Task<IResult> GetJwks(IKeyManager keys, CancellationToken cancellationToken)
+// The document is rendered from the in-memory public-key snapshot and cached until the key set
+// changes; no private-key decryption runs per request. The snapshot is reconciled first when the
+// active key in the database is not the one this process holds, so a key rotated by another
+// instance is published at once. Conditional requests are answered with 304 and responses carry a
+// short cache lifetime plus the entity tag.
+var jwksDocumentCache = new JwksDocumentCache();
+async Task<IResult> GetJwks(HttpContext httpContext, IKeyManager keys)
 {
-    var validKeys = await keys.GetValidKeysAsync(cancellationToken);
-    var jwks = validKeys.Select(JwksMapper.ToJwk);
-    return Results.Ok(new { keys = jwks });
+    await keys.SyncActiveKeyAsync(httpContext.RequestAborted);
+    var document = jwksDocumentCache.Get(keys.GetValidationKeys().OfType<RsaSecurityKey>().ToList());
+    httpContext.Response.Headers.ETag = document.ETag;
+    httpContext.Response.Headers.CacheControl = "public, max-age=60";
+    if (JwksDocumentCache.MatchesIfNoneMatch(httpContext.Request.Headers.IfNoneMatch.ToString(), document.ETag))
+    {
+        return Results.StatusCode(StatusCodes.Status304NotModified);
+    }
+
+    return Results.Text(document.Json, "application/json");
 }
 
 app.MapGet(WellKnownEndpoints.Jwks, GetJwks);

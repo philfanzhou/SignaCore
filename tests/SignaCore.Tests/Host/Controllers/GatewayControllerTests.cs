@@ -422,6 +422,49 @@ public class GatewayControllerTests : IDisposable
         Assert.Single(list);
     }
 
+    [Fact]
+    public async Task GetUsersByIds_WithMoreThanTheConfiguredMaximum_ReturnsBadRequestWithoutQuerying()
+    {
+        SetGatewayHeaders("testapp", "testsecret");
+        RegisterValidApp();
+        var ids = Enumerable.Range(0, IdentityConstants.MaxGatewayBatchUserIds + 1)
+            .Select(_ => Guid.NewGuid().ToString())
+            .ToList();
+        var queryService = new Mock<IUserQueryService>(MockBehavior.Strict);
+
+        var result = await _controller.GetUsersByIds(
+            ids, queryService.Object, CreateValidationService(),
+            TestContext.Current.CancellationToken);
+
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result);
+        var error = Assert.IsType<ErrorResponse>(badRequest.Value);
+        Assert.Contains(IdentityConstants.MaxGatewayBatchUserIds.ToString(), error.Message, StringComparison.Ordinal);
+        queryService.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task GetUsersByIds_AtTheConfiguredMaximum_IsStillAccepted()
+    {
+        SetGatewayHeaders("testapp", "testsecret");
+        RegisterValidApp();
+        var ids = Enumerable.Range(0, IdentityConstants.MaxGatewayBatchUserIds)
+            .Select(_ => Guid.NewGuid().ToString())
+            .ToList();
+        var queryService = new Mock<IUserQueryService>();
+        queryService
+            .Setup(service => service.GetUsersByIdsAsync(ids, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<UserListItemResponse>());
+
+        var result = await _controller.GetUsersByIds(
+            ids, queryService.Object, CreateValidationService(),
+            TestContext.Current.CancellationToken);
+
+        Assert.IsType<OkObjectResult>(result);
+        queryService.Verify(
+            service => service.GetUsersByIdsAsync(ids, It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
     [Theory]
     [InlineData(SmsLoginMode.Disabled, false)]
     [InlineData(SmsLoginMode.ManualApproval, true)]

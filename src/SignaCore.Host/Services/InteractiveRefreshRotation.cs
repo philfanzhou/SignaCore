@@ -344,7 +344,7 @@ public sealed class InteractiveRefreshRotation(
         // opens: external HTTP never runs under a held lock.
         var enrichment = await FetchEnrichmentClaimsAsync(app, member.AccountId, cancellationToken);
 
-        await keyManager.RefreshKeysAsync(cancellationToken);
+        await keyManager.EnsureSigningKeyAsync(cancellationToken);
         var signingKey = keyManager.GetCurrentKey();
 
         return InteractiveRefreshDispatch.From(await ExecuteRotationTransactionAsync(
