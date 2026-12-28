@@ -1007,6 +1007,85 @@ public class KeyManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task SyncActiveKey_WhenOnlyTheCurrentKeyIsExpired_DoesNotReloadTheRing()
+    {
+        SetEnvironmentMasterKey();
+
+        var time = new ManualTimeProvider();
+        var currentKey = CreateTestSecurityKeyEntity();
+        currentKey.KeyId = "expiring-current-key";
+        currentKey.ExpiresAt = time.GetUtcNow().AddMinutes(5);
+        var validKey = CreateTestSecurityKeyEntity();
+        validKey.KeyId = "still-valid-key";
+        validKey.ExpiresAt = time.GetUtcNow().AddDays(30);
+
+        var validKeys = new[] { currentKey, validKey };
+        var keyRepoMock = CreateKeyRepoMock();
+        keyRepoMock.Setup(r => r.GetActiveKeyAsync(It.IsAny<CancellationToken>())).ReturnsAsync(currentKey);
+        keyRepoMock.Setup(r => r.GetValidKeysAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => validKeys);
+        keyRepoMock.Setup(r => r.GetLogoutHintKeysAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => validKeys);
+
+        var keyManager = new KeyManager(
+            CreateMockScopeFactory(keyRepoMock).Object,
+            CreateProtector(),
+            NullLogger<KeyManager>.Instance,
+            time,
+            TimeSpan.FromSeconds(60));
+        await keyManager.InitializationCompleted;
+
+        time.Advance(TimeSpan.FromMinutes(10));
+        // The real repository filters expired rows, so a refresh leaves the snapshot with the
+        // still-valid key while the held current key remains expired.
+        validKeys = new[] { validKey };
+        await keyManager.RefreshKeysAsync(TestContext.Current.CancellationToken);
+        Assert.DoesNotContain(keyManager.GetValidationKeys(), key => key.KeyId == "expiring-current-key");
+
+        await keyManager.SyncActiveKeyAsync(TestContext.Current.CancellationToken);
+
+        keyRepoMock.Verify(r => r.GetValidKeysAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
+        Assert.Contains(keyManager.GetValidationKeys(), key => key.KeyId == "still-valid-key");
+    }
+
+    [Fact]
+    public async Task GetValidationKeys_ReusesCachedListUntilTheEarliestEntryExpires()
+    {
+        SetEnvironmentMasterKey();
+
+        var time = new ManualTimeProvider();
+        var activeKey = CreateTestSecurityKeyEntity();
+        activeKey.KeyId = "expiring-key";
+        activeKey.ExpiresAt = time.GetUtcNow().AddMinutes(5);
+        var laterKey = CreateTestSecurityKeyEntity();
+        laterKey.KeyId = "later-key";
+        laterKey.ExpiresAt = time.GetUtcNow().AddHours(1);
+
+        var keyRepoMock = CreateKeyRepoMock();
+        keyRepoMock.Setup(r => r.GetActiveKeyAsync(It.IsAny<CancellationToken>())).ReturnsAsync(activeKey);
+        keyRepoMock.Setup(r => r.GetValidKeysAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { activeKey, laterKey });
+        keyRepoMock.Setup(r => r.GetLogoutHintKeysAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { activeKey, laterKey });
+
+        var keyManager = new KeyManager(
+            CreateMockScopeFactory(keyRepoMock).Object,
+            CreateProtector(),
+            NullLogger<KeyManager>.Instance,
+            time,
+            TimeSpan.FromSeconds(60));
+        await keyManager.InitializationCompleted;
+
+        var first = keyManager.GetValidationKeys();
+        Assert.Same(first, keyManager.GetValidationKeys());
+
+        time.Advance(TimeSpan.FromMinutes(6));
+        var afterExpiry = keyManager.GetValidationKeys();
+        Assert.NotSame(first, afterExpiry);
+        Assert.DoesNotContain(afterExpiry, key => key.KeyId == "expiring-key");
+        Assert.Contains(afterExpiry, key => key.KeyId == "later-key");
+        Assert.Same(afterExpiry, keyManager.GetValidationKeys());
+    }
+
+    [Fact]
     public async Task ForceRefreshKeys_AdoptsAKeyRotatedByAnotherInstance_ThenHonorsTheThrottleWindow()
     {
         SetEnvironmentMasterKey();

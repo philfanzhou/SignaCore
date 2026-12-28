@@ -39,7 +39,10 @@ public static class IdentityConstants
 
     public const int CleanupIntervalHours = 1;
 
-    /// <summary>The upper bound of rows one cleanup batch deletes.</summary>
+    /// <summary>
+    /// The upper bound of rows one keyset-batched cleanup delete removes, and of family ids one
+    /// interactive refresh-family cleanup batch processes.
+    /// </summary>
     public const int CleanupBatchSize = 1000;
 
     /// <summary>The upper bound of cleanup batches one repository cleanup call runs per round.</summary>

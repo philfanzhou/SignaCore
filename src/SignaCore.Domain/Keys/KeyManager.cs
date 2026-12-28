@@ -118,6 +118,15 @@ public class KeyManager : IKeyManager
     private IReadOnlyList<KeySnapshotEntry> _validationKeys = Array.Empty<KeySnapshotEntry>();
     private IReadOnlyList<KeySnapshotEntry> _logoutHintKeys = Array.Empty<KeySnapshotEntry>();
 
+    // Filtered, read-only views of the snapshots above, cached together with the instant at
+    // which the next included entry drops out. Steady-state reads return these lists without
+    // allocating; a cache is invalidated whenever the snapshot or the current key changes, and
+    // rebuilt only once an entry has expired.
+    private IReadOnlyList<SecurityKey> _cachedValidationKeys = Array.Empty<SecurityKey>();
+    private DateTimeOffset _validationKeysCacheValidUntil = DateTimeOffset.MinValue;
+    private IReadOnlyList<RsaSecurityKey> _cachedLogoutHintKeys = Array.Empty<RsaSecurityKey>();
+    private DateTimeOffset _logoutHintKeysCacheValidUntil = DateTimeOffset.MinValue;
+
     private readonly record struct KeySnapshotEntry(RsaSecurityKey Key, DateTimeOffset ExpiresAt);
 
     public Task InitializationCompleted => _initializationTcs.Task;
@@ -194,7 +203,14 @@ public class KeyManager : IKeyManager
         {
             _currentKey = key;
             _currentKeyExpiresAt = expiresAt;
+            InvalidateCachedKeyListsLocked();
         }
+    }
+
+    private void InvalidateCachedKeyListsLocked()
+    {
+        _validationKeysCacheValidUntil = DateTimeOffset.MinValue;
+        _logoutHintKeysCacheValidUntil = DateTimeOffset.MinValue;
     }
 
     /// <summary>
@@ -226,37 +242,59 @@ public class KeyManager : IKeyManager
         lock (_keyLock)
         {
             var now = _timeProvider.GetUtcNow();
-            var keys = new List<SecurityKey>(_validationKeys.Count + 1);
-            var currentIncluded = false;
-            foreach (var entry in _validationKeys)
-            {
-                if (entry.ExpiresAt <= now)
-                {
-                    continue;
-                }
-
-                keys.Add(entry.Key);
-                if (_currentKey is not null && entry.Key.KeyId == _currentKey.KeyId)
-                {
-                    currentIncluded = true;
-                }
-            }
-
-            // The current signing key must be in the validation set while it is unexpired. The
-            // snapshot is only refreshed at initialization, at rotation, or when a read detects
-            // staleness, and RotateKeyAsync calls SetCurrentKey before refreshing it: if that
-            // refresh throws, _currentKey is already the new key while the snapshot is still the
-            // old one. That snapshot is not empty, so the empty-snapshot fallback does not help,
-            // and the service would reject every token it has just issued until the next rotation
-            // (15 days) or a restart — with the exception swallowed into a single CleanupWorker log
-            // line and every health check still green.
-            if (_currentKey is not null && !currentIncluded && _currentKeyExpiresAt > now)
-            {
-                keys.Add(_currentKey);
-            }
-
-            return keys;
+            return now < _validationKeysCacheValidUntil
+                ? _cachedValidationKeys
+                : BuildValidationKeysLocked(now);
         }
+    }
+
+    private IReadOnlyList<SecurityKey> BuildValidationKeysLocked(DateTimeOffset now)
+    {
+        var keys = new List<SecurityKey>(_validationKeys.Count + 1);
+        var validUntil = DateTimeOffset.MaxValue;
+        var currentIncluded = false;
+        foreach (var entry in _validationKeys)
+        {
+            if (entry.ExpiresAt <= now)
+            {
+                continue;
+            }
+
+            keys.Add(entry.Key);
+            if (entry.ExpiresAt < validUntil)
+            {
+                validUntil = entry.ExpiresAt;
+            }
+
+            if (_currentKey is not null && entry.Key.KeyId == _currentKey.KeyId)
+            {
+                currentIncluded = true;
+            }
+        }
+
+        // The current signing key must be in the validation set while it is unexpired. The
+        // snapshot is only refreshed at initialization, at rotation, or when a read detects
+        // staleness, and RotateKeyAsync calls SetCurrentKey before refreshing it: if that
+        // refresh throws, _currentKey is already the new key while the snapshot is still the
+        // old one. That snapshot is not empty, so the empty-snapshot fallback does not help,
+        // and the service would reject every token it has just issued until the next rotation
+        // (15 days) or a restart — with the exception swallowed into a single CleanupWorker log
+        // line and every health check still green.
+        if (_currentKey is not null && !currentIncluded && _currentKeyExpiresAt > now)
+        {
+            keys.Add(_currentKey);
+        }
+
+        // An unexpired current key is always in the result, either through a snapshot entry or
+        // through the fallback above, so its expiry is a cache boundary as well.
+        if (_currentKey is not null && _currentKeyExpiresAt > now && _currentKeyExpiresAt < validUntil)
+        {
+            validUntil = _currentKeyExpiresAt;
+        }
+
+        _cachedValidationKeys = keys.AsReadOnly();
+        _validationKeysCacheValidUntil = validUntil;
+        return _cachedValidationKeys;
     }
 
     /// <summary>
@@ -270,32 +308,54 @@ public class KeyManager : IKeyManager
         lock (_keyLock)
         {
             var now = _timeProvider.GetUtcNow();
-            var cutoff = now.AddHours(-IdentityConstants.LogoutHintRetiredKeyHours);
-            var keys = new List<RsaSecurityKey>(_logoutHintKeys.Count + 1);
-            var currentIncluded = false;
-            foreach (var entry in _logoutHintKeys)
-            {
-                if (entry.ExpiresAt <= cutoff)
-                {
-                    continue;
-                }
-
-                keys.Add(entry.Key);
-                if (_currentKey is not null && entry.Key.KeyId == _currentKey.KeyId)
-                {
-                    currentIncluded = true;
-                }
-            }
-
-            // The fallback admits the current signing key only while it is unexpired; the
-            // snapshot itself already carries retired keys within the IN-31 window.
-            if (_currentKey is not null && !currentIncluded && _currentKeyExpiresAt > now)
-            {
-                keys.Add(_currentKey);
-            }
-
-            return keys;
+            return now < _logoutHintKeysCacheValidUntil
+                ? _cachedLogoutHintKeys
+                : BuildLogoutHintKeysLocked(now);
         }
+    }
+
+    private IReadOnlyList<RsaSecurityKey> BuildLogoutHintKeysLocked(DateTimeOffset now)
+    {
+        var cutoff = now.AddHours(-IdentityConstants.LogoutHintRetiredKeyHours);
+        var keys = new List<RsaSecurityKey>(_logoutHintKeys.Count + 1);
+        var validUntil = DateTimeOffset.MaxValue;
+        var currentIncluded = false;
+        foreach (var entry in _logoutHintKeys)
+        {
+            if (entry.ExpiresAt <= cutoff)
+            {
+                continue;
+            }
+
+            keys.Add(entry.Key);
+            // The moving cutoff drops this entry when it reaches ExpiresAt + the IN-31 window.
+            var expiresOutAt = entry.ExpiresAt.AddHours(IdentityConstants.LogoutHintRetiredKeyHours);
+            if (expiresOutAt < validUntil)
+            {
+                validUntil = expiresOutAt;
+            }
+
+            if (_currentKey is not null && entry.Key.KeyId == _currentKey.KeyId)
+            {
+                currentIncluded = true;
+            }
+        }
+
+        // The fallback admits the current signing key only while it is unexpired; the
+        // snapshot itself already carries retired keys within the IN-31 window.
+        if (_currentKey is not null && !currentIncluded && _currentKeyExpiresAt > now)
+        {
+            keys.Add(_currentKey);
+        }
+
+        if (_currentKey is not null && _currentKeyExpiresAt > now && _currentKeyExpiresAt < validUntil)
+        {
+            validUntil = _currentKeyExpiresAt;
+        }
+
+        _cachedLogoutHintKeys = keys.AsReadOnly();
+        _logoutHintKeysCacheValidUntil = validUntil;
+        return _cachedLogoutHintKeys;
     }
 
     private async Task RefreshValidationKeysAsync(CancellationToken cancellationToken = default)
@@ -307,7 +367,7 @@ public class KeyManager : IKeyManager
 
         // Validation only needs public keys. LoadKeysWithExpiry returns keys that carry their
         // private half (whether decryption succeeds doubles as the admission test for "does this
-        // instance still hold this key"; see the comments on LoadValidKeysAsync), so only the public
+        // instance still hold this key"; see the comments on LoadKeysWithExpiry), so only the public
         // part goes into the snapshot — that field is long-lived on a singleton, and there is no
         // reason for private key material to stay resident in it.
         var publicOnlyKeys = ToPublicOnlyEntries(LoadKeysWithExpiry(validEntities), out var validKeyIds);
@@ -327,6 +387,7 @@ public class KeyManager : IKeyManager
             logoutHintKeys.Add(new KeySnapshotEntry(publicKey, expiresAt));
         }
 
+        var now = _timeProvider.GetUtcNow();
         lock (_keyLock)
         {
             // The previous snapshot is deliberately not disposed: concurrent requests may still
@@ -335,6 +396,8 @@ public class KeyManager : IKeyManager
             // days, so the GC can have it.
             _validationKeys = publicOnlyKeys;
             _logoutHintKeys = logoutHintKeys;
+            BuildValidationKeysLocked(now);
+            BuildLogoutHintKeysLocked(now);
         }
 
         Volatile.Write(ref _lastRefreshTimestamp, _timeProvider.GetTimestamp());
@@ -442,19 +505,17 @@ public class KeyManager : IKeyManager
 
     /// <summary>
     /// Whether the validation snapshot still contains an entry that has reached its
-    /// <c>ExpiresAt</c>. The logout-hint snapshot deliberately carries retired keys within its
-    /// window, so it is not included in this staleness check.
+    /// <c>ExpiresAt</c>. The held current key is deliberately not checked: once it has expired
+    /// the read-time filter already drops it, and treating it as a stale snapshot would make a
+    /// rotation-overdue instance reload the whole ring on every JWKS request. The logout-hint
+    /// snapshot deliberately carries retired keys within its window, so it is not included in
+    /// this staleness check either.
     /// </summary>
     private bool HasExpiredSnapshotEntries()
     {
         var now = _timeProvider.GetUtcNow();
         lock (_keyLock)
         {
-            if (_currentKey is not null && _currentKeyExpiresAt <= now)
-            {
-                return true;
-            }
-
             foreach (var entry in _validationKeys)
             {
                 if (entry.ExpiresAt <= now)
@@ -569,13 +630,6 @@ public class KeyManager : IKeyManager
 
         return keys;
     }
-
-    /// <summary>
-    /// Loads each entity through private-key decryption; an entity whose key no longer decrypts
-    /// under this instance's master key is logged as a Warning and skipped (see
-    /// <see cref="LoadValidKeysAsync"/> for why it must not fall back to the public columns).
-    /// </summary>
-
 
     /// <summary>
     /// The rotation window: a key enters it once less than half of its total lifetime remains
