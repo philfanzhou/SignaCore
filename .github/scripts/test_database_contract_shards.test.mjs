@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {
   SELECTION_TOKENS,
   isSelectedTest,
+  loadWeights,
   methodFullyQualifiedName,
   partitionDatabaseContractShards,
   selectShards,
@@ -100,6 +101,98 @@ test('selector collisions and empty selections fail closed', () => {
   assert.throws(() => partitionDatabaseContractShards(tests, 3));
   assert.throws(() => partitionDatabaseContractShards(tests, 0));
 });
+
+test('weighted partition splits configured classes at method scope', () => {
+  const allTests = [
+    'SignaCore.Tests.Integration.MixedAcceptanceTests.CodeDatabaseContractTests_One(a: 1)',
+    'SignaCore.Tests.Integration.MixedAcceptanceTests.CodeDatabaseContractTests_One(a: 2)',
+    'SignaCore.Tests.Integration.MixedAcceptanceTests.CodeDatabaseContractTests_Two',
+    'SignaCore.Tests.Integration.MixedAcceptanceTests.UnrelatedScenario',
+    'SignaCore.Tests.Integration.BetaDatabaseContractTests.One',
+    'SignaCore.Tests.Integration.GammaDatabaseContractTests.One',
+  ];
+  const weights = {
+    classes: {
+      'SignaCore.Tests.Integration.MixedAcceptanceTests': 6500,
+      'SignaCore.Tests.Integration.BetaDatabaseContractTests': 3000,
+      'SignaCore.Tests.Integration.GammaDatabaseContractTests': 2000,
+    },
+    splitClasses: {
+      'SignaCore.Tests.Integration.MixedAcceptanceTests': {
+        CodeDatabaseContractTests_One: 5000,
+        CodeDatabaseContractTests_Two: 500,
+      },
+    },
+  };
+  const first = partitionDatabaseContractShards(allTests, 2, weights);
+  const second = partitionDatabaseContractShards(allTests, 2, weights);
+  assert.deepEqual(first, second);
+  assert.equal(first.length, 2);
+  assert.equal(first.reduce((sum, shard) => sum + shard.testCount, 0), 5);
+  assert.equal(new Set(first.flatMap((shard) => shard.tests)).size, 5);
+  const assigned = first.flatMap((shard) => shard.tests);
+  assert.equal(assigned.includes(
+    'SignaCore.Tests.Integration.MixedAcceptanceTests.UnrelatedScenario'), false);
+
+  const units = first.flatMap((shard) => shard.units);
+  const one = units.find((unit) => unit.methodName === 'CodeDatabaseContractTests_One');
+  assert.deepEqual(one.selectors, [
+    'SignaCore.Tests.Integration.MixedAcceptanceTests.CodeDatabaseContractTests_One',
+  ]);
+  assert.equal(one.testCount, 2);
+  assert.equal(one.weight, 5000);
+  const two = units.find((unit) => unit.methodName === 'CodeDatabaseContractTests_Two');
+  assert.deepEqual(two.selectors, [
+    'SignaCore.Tests.Integration.MixedAcceptanceTests.CodeDatabaseContractTests_Two',
+  ]);
+  assert.equal(two.weight, 500);
+  assert.equal(units.find((unit) => unit.className.endsWith('BetaDatabaseContractTests')).weight, 3000);
+  assert.deepEqual(first.map((shard) => shard.weight).sort((a, b) => a - b), [5000, 5500]);
+  for (const shard of first) {
+    assert.equal(shard.filter, shardFilter(shard.selectors));
+  }
+
+  const fallback = partitionDatabaseContractShards(
+    ['SignaCore.Tests.Integration.BetaDatabaseContractTests.One'], 1, { classes: {}, splitClasses: {} });
+  assert.equal(fallback[0].weight, 1000);
+  assert.throws(() => partitionDatabaseContractShards(allTests, 2, { wrong: {} }));
+  assert.throws(() => partitionDatabaseContractShards(allTests, 2, {
+    classes: {},
+    splitClasses: { 'SignaCore.Tests.Integration.MixedAcceptanceTests': { One: -1 } },
+  }));
+});
+
+test('checked-in database contract weights cover classes and split methods', () => {
+  const weights = loadWeights(new URL('./database-contract-shard-weights.json', import.meta.url));
+  const classes = Object.entries(weights.classes);
+  assert.equal(classes.length > 30, true);
+  for (const [className, value] of classes) {
+    assert.match(className, /^SignaCore\./);
+    assert.equal(Number.isInteger(value), true);
+    assert.equal(value >= 0, true);
+  }
+  const splits = Object.entries(weights.splitClasses);
+  assert.equal(splits.length > 0, true);
+  for (const [className, methods] of splits) {
+    assert.equal(Object.hasOwn(weights.classes, className), true);
+    assert.equal(Object.keys(methods).length > 1, true);
+    for (const [methodName, value] of Object.entries(methods)) {
+      assert.match(methodName, /^[A-Za-z0-9_]+$/);
+      assert.equal(Number.isInteger(value), true);
+      assert.equal(value >= 0, true);
+    }
+  }
+  const attack = splitUnitsFor('OidcAttackRateLimitDatabaseContractTests', weights);
+  assert.equal(attack.length, 8);
+  assert.equal(attack.some((unit) => unit.methodName === 'DisconnectedProtection_FailsTheSameBudgetAssertion'), true);
+});
+
+function splitUnitsFor(shortName, weights) {
+  const className = 'SignaCore.Tests.Integration.' + shortName;
+  const methods = weights.splitClasses[className];
+  const tests = Object.keys(methods).map((method) => className + '.' + method + '(case: 1)');
+  return partitionDatabaseContractShards(tests, 2, weights).flatMap((shard) => shard.units);
+}
 
 test('single shard selection runs only the requested shard', () => {
   const shards = partitionDatabaseContractShards([
