@@ -40,7 +40,7 @@ public sealed class LogoutPreparationDatabaseContractTests
     public async Task Prepare_EveryBoundaryHonorsOriginalCancellationAndPairsPersistedFacts(string provider)
     {
         await using var harness = await Harness.Create(provider);
-        foreach (var boundary in new[] { "refresh", "keys", "uri", "stage", "audit", "save-before", "save", "cleanup" })
+        foreach (var boundary in new[] { "refresh", "uri", "stage", "audit", "save-before", "save", "cleanup" })
         foreach (var cancelled in new[] { false, true })
         foreach (var outcome in new[] { "return", "throw", "internal-cancel" })
         {

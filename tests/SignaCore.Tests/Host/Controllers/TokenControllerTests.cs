@@ -249,7 +249,7 @@ public class TokenControllerTests : IDisposable
             var exception = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 controller.GetToken(request, cancellation.Token));
             Assert.Equal(cancellation.Token, exception.CancellationToken);
-            _keyManagerMock.Verify(manager => manager.RefreshKeysAsync(It.IsAny<CancellationToken>()), Times.Never);
+            _keyManagerMock.Verify(manager => manager.EnsureSigningKeyAsync(It.IsAny<CancellationToken>()), Times.Never);
             _accountLoginInfoServiceMock.VerifyNoOtherCalls();
             _unitOfWorkMock.VerifyNoOtherCalls();
             _tokenServiceMock.VerifyNoOtherCalls();
@@ -260,7 +260,7 @@ public class TokenControllerTests : IDisposable
             var result = await controller.GetToken(request, cancellation.Token);
             Assert.True(Assert.IsType<TokenResponse>(AuthTestDoubles.ExtractOk(result).Value).Success);
             Assert.Contains(AssertCapturedClaims(), claim => claim.Type == IdentityConstants.ClaimRole && claim.Value == "admin");
-            _keyManagerMock.Verify(manager => manager.RefreshKeysAsync(cancellation.Token), Times.Once);
+            _keyManagerMock.Verify(manager => manager.EnsureSigningKeyAsync(cancellation.Token), Times.Once);
             _accountLoginInfoServiceMock.Verify(service => service.UpdateAsync(
                 account, It.IsAny<string?>(), "Refresh", cancellation.Token), Times.Once);
         }
@@ -345,7 +345,7 @@ public class TokenControllerTests : IDisposable
         validator.SetupGet(value => value.GrantType).Returns(grant);
         validator.Setup(value => value.ValidateAsync(It.IsAny<ValidationRequest>()))
             .Callback<ValidationRequest>(request => Observe("validate", request.CancellationToken)).ReturnsAsync(validation);
-        _keyManagerMock.Setup(manager => manager.RefreshKeysAsync(It.IsAny<CancellationToken>()))
+        _keyManagerMock.Setup(manager => manager.EnsureSigningKeyAsync(It.IsAny<CancellationToken>()))
             .Callback<CancellationToken>(ct => Observe("keys", ct)).Returns(Task.CompletedTask);
         _tokenServiceMock.Setup(service => service.Generate(
                 It.IsAny<List<Claim>>(), It.IsAny<RsaSecurityKey>(), It.IsAny<int>(), It.IsAny<string?>()))

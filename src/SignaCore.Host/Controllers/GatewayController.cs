@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SignaCore.Database;
 using SignaCore.Database.Entity;
 using SignaCore.Domain.Models;
 using SignaCore.Domain.Services;
@@ -24,6 +25,9 @@ namespace SignaCore.Host.Controllers;
 [Authorize(Policy = GatewayAppAuthenticationDefaults.Policy)]
 public class GatewayController : ControllerBase
 {
+    // 200 ids of at most 36 characters (a GUID) plus JSON overhead stays far below this bound.
+    private const int MaxGatewayBatchBodyBytes = 64 * 1024;
+
     private readonly ILogger<GatewayController> _logger;
 
     public GatewayController(ILogger<GatewayController> logger)
@@ -64,6 +68,7 @@ public class GatewayController : ControllerBase
     }
 
     [HttpPost("users/batch")]
+    [RequestSizeLimit(MaxGatewayBatchBodyBytes)]
     public async Task<IActionResult> GetUsersByIds(
         [FromBody] List<string>? userIds,
         [FromServices] IUserQueryService userQueryService,
@@ -79,6 +84,12 @@ public class GatewayController : ControllerBase
         if (userIds == null || userIds.Count == 0)
         {
             return Ok(new List<UserListItemResponse>());
+        }
+
+        if (userIds.Count > IdentityConstants.MaxGatewayBatchUserIds)
+        {
+            return BadRequest(new ErrorResponse(
+                $"Too many userIds; the maximum is {IdentityConstants.MaxGatewayBatchUserIds} per request."));
         }
 
         var orderedUsers = await userQueryService.GetUsersByIdsAsync(userIds, cancellationToken);

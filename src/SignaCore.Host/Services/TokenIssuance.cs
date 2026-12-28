@@ -173,7 +173,7 @@ public sealed class TokenIssuance
 
         // The signing key is database-backed and may have been rotated by another replica. Refresh
         // before signing so this instance never continues minting tokens with a stale private key.
-        await _keyManager.RefreshKeysAsync(cancellationToken);
+        await _keyManager.EnsureSigningKeyAsync(cancellationToken);
         var rsaKey = _keyManager.GetCurrentKey();
         var audience = JwtTokenService.ResolveAudience(request.App, _jwtOptions);
         var accessToken = _tokenService.Generate(
@@ -183,9 +183,11 @@ public sealed class TokenIssuance
         var roles = claims.Where(c => c.Type == IdentityConstants.ClaimRole).Select(c => c.Value).ToList();
         var permissions = claims.Where(c => c.Type == IdentityConstants.ClaimPermission).Select(c => c.Value).ToList();
 
-        // A normal grant only stages tracked entities, so one SaveChanges atomically persists the
-        // account update, refresh token, and login history. Rotation also performs a conditional
-        // SQL update; its explicit transaction keeps that update in the same commit.
+        // Every success branch commits the account update, attempt clear, refresh token, and
+        // login history as one unit: rotation consumes the presented token with a conditional SQL
+        // update, and the normal branch increments the login counter with an atomic SQL update, so
+        // both need an explicit transaction around SaveChanges (and the SMS branch also consumes
+        // the OTP conditionally).
         var requiresRotation = request.GrantType == IdentityConstants.GrantTypeRefreshToken &&
             string.IsNullOrWhiteSpace(validationResult.SourceAppId);
         var originalLoginState = new AccountLoginState(
@@ -267,14 +269,22 @@ public sealed class TokenIssuance
         }
         else
         {
-            await LoginAttemptChangeApplier.ApplyAsync(
-                validationResult.LoginAttemptChange,
-                _loginAttemptRepository,
+            newRefreshToken = await _dbContext.ExecuteTransactionalAsync(
+                async (transaction, operationCancellationToken) =>
+                {
+                    originalLoginState.Restore(account);
+                    await LoginAttemptChangeApplier.ApplyAsync(
+                        validationResult.LoginAttemptChange,
+                        _loginAttemptRepository,
+                        operationCancellationToken);
+                    await StageLoginStateAsync(operationCancellationToken);
+                    var replacement = await StageRefreshTokenAsync(operationCancellationToken);
+                    await StageLoginAuditAsync(operationCancellationToken);
+                    await _unitOfWork.SaveChangesAsync(operationCancellationToken);
+                    await transaction.CommitAsync(operationCancellationToken);
+                    return replacement;
+                },
                 cancellationToken);
-            await StageLoginStateAsync(cancellationToken);
-            newRefreshToken = await StageRefreshTokenAsync(cancellationToken);
-            await StageLoginAuditAsync(cancellationToken);
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
         }
 
         if (request.GrantType == IdentityConstants.GrantTypeRefreshToken && newRefreshToken == null)

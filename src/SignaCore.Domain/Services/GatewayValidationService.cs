@@ -6,10 +6,26 @@ namespace SignaCore.Domain.Services;
 public class GatewayValidationService
 {
     private readonly IAppRegistrationRepository _appRegistrationRepository;
+    private readonly AppSecretVerificationCache _secretCache;
+    private readonly BcryptWorkGate _bcryptGate;
 
-    public GatewayValidationService(IAppRegistrationRepository appRegistrationRepository)
+    public GatewayValidationService(
+        IAppRegistrationRepository appRegistrationRepository,
+        AppSecretVerificationCache secretCache,
+        BcryptWorkGate bcryptGate)
     {
         _appRegistrationRepository = appRegistrationRepository;
+        _secretCache = secretCache;
+        _bcryptGate = bcryptGate;
+    }
+
+    /// <summary>
+    /// Test/standalone construction with a private cache and gate; the DI composition injects the
+    /// shared singletons so repeated requests across scopes share the cache and the concurrency cap.
+    /// </summary>
+    public GatewayValidationService(IAppRegistrationRepository appRegistrationRepository)
+        : this(appRegistrationRepository, new AppSecretVerificationCache(), new BcryptWorkGate())
+    {
     }
 
     public async Task<GatewayAuthResult> ValidateAsync(
@@ -27,6 +43,8 @@ public class GatewayValidationService
             return GatewayAuthResult.Failure("AppSecret is required");
         }
 
+        // Admission is always decided on the live registration: deactivation, callback expiry and
+        // secret rotation must take effect at once, so no cached snapshot is trusted for them.
         var app = await _appRegistrationRepository.GetByAppIdAsync(appId, cancellationToken);
         if (app == null)
         {
@@ -51,9 +69,20 @@ public class GatewayValidationService
             return GatewayAuthResult.Failure("AppSecret mismatch");
         }
 
-        if (!BCrypt.Net.BCrypt.Verify(appSecret, app.AppSecretHash))
+        // The cache only spares the BCrypt work for a credential pair already verified against the
+        // current secret hash; a rotated hash never matches a cached entry.
+        var verifiedHash = _secretCache.TryGetVerifiedHash(appId, appSecret);
+        if (!string.Equals(verifiedHash, app.AppSecretHash, StringComparison.Ordinal))
         {
-            return GatewayAuthResult.Failure("AppSecret mismatch");
+            var verified = await _bcryptGate.RunAsync(
+                () => BCrypt.Net.BCrypt.Verify(appSecret, app.AppSecretHash),
+                cancellationToken);
+            if (!verified)
+            {
+                return GatewayAuthResult.Failure("AppSecret mismatch");
+            }
+
+            _secretCache.Store(appId, appSecret, app.AppSecretHash);
         }
 
         return GatewayAuthResult.Success(app);

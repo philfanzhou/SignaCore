@@ -155,7 +155,10 @@ public sealed class OidcUserInfo(
         // One captured instant drives every time predicate and live-state comparison (PS-22).
         var now = DateTimeOffset.UtcNow;
 
-        var keys = await keyManager.GetValidKeysAsync(cancellationToken);
+        // The validation set is the in-memory public-key snapshot: no database query and no
+        // private-key decryption runs on this read path. An unknown kid triggers one forced
+        // snapshot refresh so a key rotated by another instance is adopted immediately.
+        var keys = keyManager.GetValidationKeys();
         if (keys.Count == 0)
         {
             return Fail(OidcUserInfoRejection.InvalidToken, "validation_keys_empty");
@@ -170,27 +173,48 @@ public sealed class OidcUserInfo(
             return Fail(OidcUserInfoRejection.InvalidToken, "unreadable_token");
         }
 
+        ClaimsPrincipal ValidateWith(IReadOnlyList<SecurityKey> signingKeys) => handler.ValidateToken(
+            token,
+            new TokenValidationParameters
+            {
+                ValidIssuer = jwtOptions.Issuer,
+                ValidateAudience = false,
+                IssuerSigningKeys = signingKeys.ToList(),
+                ValidAlgorithms = ["RS256"],
+                ValidTypes = [JwtTokenService.AccessTokenType],
+                // The captured instant — not the validator's own clock — drives the time
+                // predicates; the boundaries are inclusive like every other deadline.
+                LifetimeValidator = (notBefore, expires, _, _) =>
+                    (notBefore is null || now >= notBefore)
+                    && expires is not null
+                    && now < expires.Value,
+                ValidateIssuerSigningKey = true
+            },
+            out _);
+
         ClaimsPrincipal principal;
         try
         {
-            principal = handler.ValidateToken(
-                token,
-                new TokenValidationParameters
-                {
-                    ValidIssuer = jwtOptions.Issuer,
-                    ValidateAudience = false,
-                    IssuerSigningKeys = keys.Cast<SecurityKey>().ToList(),
-                    ValidAlgorithms = ["RS256"],
-                    ValidTypes = [JwtTokenService.AccessTokenType],
-                    // The captured instant — not the validator's own clock — drives the time
-                    // predicates; the boundaries are inclusive like every other deadline.
-                    LifetimeValidator = (notBefore, expires, _, _) =>
-                        (notBefore is null || now >= notBefore)
-                        && expires is not null
-                        && now < expires.Value,
-                    ValidateIssuerSigningKey = true
-                },
-                out _);
+            principal = ValidateWith(keys);
+        }
+        catch (SecurityTokenSignatureKeyNotFoundException)
+        {
+            await keyManager.ForceRefreshKeysAsync(cancellationToken);
+            keys = keyManager.GetValidationKeys();
+            if (keys.Count == 0)
+            {
+                return Fail(OidcUserInfoRejection.InvalidToken, "validation_keys_empty");
+            }
+
+            try
+            {
+                principal = ValidateWith(keys);
+            }
+            catch (Exception exception) when (exception
+                is SecurityTokenValidationException or SecurityTokenMalformedException or ArgumentException)
+            {
+                return Fail(OidcUserInfoRejection.InvalidToken, "token_validation");
+            }
         }
         catch (Exception exception) when (exception
             is SecurityTokenValidationException or SecurityTokenMalformedException or ArgumentException)

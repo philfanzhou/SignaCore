@@ -206,10 +206,44 @@ public class RefreshTokenRepository : IRefreshTokenRepository
         // current expired-or-revoked behavior is preserved. Interactive family members are never
         // touched here — under ON DELETE RESTRICT a whole-family single-statement delete fails on
         // SQLite while it succeeds on PostgreSQL, so the child-first interactive cleanup belongs
-        // to RemoveInteractiveFamiliesAsync instead of this statement.
-        return await _dbContext.RefreshTokens
-            .Where(r => r.IdentitySessionId == null && (r.IsRevoked || r.ExpiresAt < now))
-            .ExecuteDeleteAsync(cancellationToken);
+        // to RemoveInteractiveFamiliesAsync instead of those statements.
+        // The delete is keyset-batched on expires_at so a large backlog drains in short statements.
+        var total = 0;
+        DateTimeOffset? cursor = null;
+        for (var batch = 0; batch < IdentityConstants.CleanupMaxBatchesPerRound; batch++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var query = _dbContext.RefreshTokens
+                .AsNoTracking()
+                .Where(token => token.IdentitySessionId == null && (token.IsRevoked || token.ExpiresAt < now));
+            if (cursor.HasValue)
+            {
+                var cursorValue = cursor.Value;
+                query = query.Where(token => token.ExpiresAt >= cursorValue);
+            }
+
+            var batchRows = await query
+                .OrderBy(token => token.ExpiresAt)
+                .Select(token => new { token.Id, token.ExpiresAt })
+                .Take(IdentityConstants.CleanupBatchSize)
+                .ToListAsync(cancellationToken);
+            if (batchRows.Count == 0)
+            {
+                break;
+            }
+
+            var ids = batchRows.Select(row => row.Id).ToList();
+            total += await _dbContext.RefreshTokens
+                .Where(token => ids.Contains(token.Id))
+                .ExecuteDeleteAsync(cancellationToken);
+            cursor = batchRows[^1].ExpiresAt;
+            if (batchRows.Count < IdentityConstants.CleanupBatchSize)
+            {
+                break;
+            }
+        }
+
+        return total;
     }
 
     public async Task<int> RevokeFamilyAsync(
@@ -389,46 +423,63 @@ public class RefreshTokenRepository : IRefreshTokenRepository
         DateTimeOffset now,
         CancellationToken cancellationToken = default)
     {
-        var executionStrategy = _dbContext.Database.CreateExecutionStrategy();
-        return await executionStrategy.ExecuteAsync(async operationCancellationToken =>
+        var total = 0;
+        for (var batch = 0; batch < IdentityConstants.CleanupMaxBatchesPerRound; batch++)
         {
-            await using var transaction = await _dbContext.Database.BeginTransactionAsync(
-                operationCancellationToken);
-
-            // A family is removable only when every member is past the family deadline (all
-            // members copy the root's expires_at) and no authorization code still links the root:
-            // a retained code keeps its replay evidence resolvable (SC-18), and the code cleanup
-            // segment runs before this one in the same cleanup round.
-            var familyIds = await _dbContext.RefreshTokens
-                .Where(token => token.IdentitySessionId != null)
-                .GroupBy(token => token.FamilyId)
-                .Where(group => group.Max(member => member.ExpiresAt) <= now
-                    && !_dbContext.AuthorizationCodes.Any(
-                        code => code.RefreshFamilyId == group.Key))
-                .Select(group => group.Key)
-                .ToListAsync(operationCancellationToken);
-            if (familyIds.Count == 0)
+            cancellationToken.ThrowIfCancellationRequested();
+            var executionStrategy = _dbContext.Database.CreateExecutionStrategy();
+            var deleted = await executionStrategy.ExecuteAsync(async operationCancellationToken =>
             {
+                await using var transaction = await _dbContext.Database.BeginTransactionAsync(
+                    operationCancellationToken);
+
+                // A family is removable only when every member is past the family deadline (all
+                // members copy the root's expires_at) and no authorization code still links the root:
+                // a retained code keeps its replay evidence resolvable (SC-18), and the code cleanup
+                // segment runs before this one in the same cleanup round. The candidate set is
+                // bounded before materializing ids: only expired rows can name a removable family
+                // and at most one cleanup batch of family ids is read per statement.
+                var familyIds = await _dbContext.RefreshTokens
+                    .Where(token => token.IdentitySessionId != null && token.ExpiresAt <= now)
+                    .GroupBy(token => token.FamilyId)
+                    .Where(group => group.Max(member => member.ExpiresAt) <= now
+                        && !_dbContext.AuthorizationCodes.Any(
+                            code => code.RefreshFamilyId == group.Key))
+                    .Select(group => group.Key)
+                    .OrderBy(familyId => familyId)
+                    .Take(IdentityConstants.CleanupBatchSize)
+                    .ToListAsync(operationCancellationToken);
+                if (familyIds.Count == 0)
+                {
+                    await transaction.CommitAsync(operationCancellationToken);
+                    return 0;
+                }
+
+                // Child-first (PS-06): under the restrictive family_id/parent_id self-references a
+                // single-statement whole-family delete fails on SQLite, so children go before roots
+                // in two statements inside one unit.
+                var deletedChildren = await _dbContext.RefreshTokens
+                    .Where(token => familyIds.Contains(token.FamilyId)
+                        && token.ParentId != null
+                        && token.IdentitySessionId != null)
+                    .ExecuteDeleteAsync(operationCancellationToken);
+                var deletedRoots = await _dbContext.RefreshTokens
+                    .Where(token => familyIds.Contains(token.FamilyId)
+                        && token.ParentId == null
+                        && token.IdentitySessionId != null)
+                    .ExecuteDeleteAsync(operationCancellationToken);
+
                 await transaction.CommitAsync(operationCancellationToken);
-                return 0;
+                return deletedChildren + deletedRoots;
+            }, cancellationToken);
+
+            total += deleted;
+            if (deleted == 0)
+            {
+                break;
             }
+        }
 
-            // Child-first (PS-06): under the restrictive family_id/parent_id self-references a
-            // single-statement whole-family delete fails on SQLite, so children go before roots
-            // in two statements inside one unit.
-            var deletedChildren = await _dbContext.RefreshTokens
-                .Where(token => familyIds.Contains(token.FamilyId)
-                    && token.ParentId != null
-                    && token.IdentitySessionId != null)
-                .ExecuteDeleteAsync(operationCancellationToken);
-            var deletedRoots = await _dbContext.RefreshTokens
-                .Where(token => familyIds.Contains(token.FamilyId)
-                    && token.ParentId == null
-                    && token.IdentitySessionId != null)
-                .ExecuteDeleteAsync(operationCancellationToken);
-
-            await transaction.CommitAsync(operationCancellationToken);
-            return deletedChildren + deletedRoots;
-        }, cancellationToken);
+        return total;
     }
 }

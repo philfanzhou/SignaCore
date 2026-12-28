@@ -20,12 +20,36 @@ public interface IKeyManager
     IReadOnlyList<SecurityKey> GetValidationKeys();
 
     /// <summary>
-    /// Refreshes the in-memory signing and validation key ring from the shared database.
-    /// Multi-instance callers use this before signing and when an unfamiliar JWT <c>kid</c> is seen.
+    /// Reconciles the in-memory signing and validation key ring with the shared database now.
+    /// Explicit callers use it to adopt a key another instance rotated; it always reads the
+    /// database and is never throttled.
     /// </summary>
     // Default keeps third-party/test implementations of the existing interface source-compatible;
     // the built-in database-backed manager overrides it with multi-instance synchronization.
     Task RefreshKeysAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// The signing hot path's variant of <see cref="RefreshKeysAsync"/>: it reconciles only when
+    /// the snapshot is older than the freshness TTL, so repeated signatures do not serialize on a
+    /// database read. A key rotated by another instance is therefore adopted within one TTL.
+    /// </summary>
+    Task EnsureSigningKeyAsync(CancellationToken cancellationToken = default) => RefreshKeysAsync(cancellationToken);
+
+    /// <summary>
+    /// Reconciles the key ring only when the database's active key differs from this process's.
+    /// Key-distribution reads use it so a rotation by another instance is published at once, while
+    /// an unchanged ring costs one small lookup and no key decryption.
+    /// </summary>
+    Task SyncActiveKeyAsync(CancellationToken cancellationToken = default) => RefreshKeysAsync(cancellationToken);
+
+    /// <summary>
+    /// Refreshes the key ring bypassing the freshness TTL. Token validation paths call this once
+    /// when an unknown <c>kid</c> is observed, so a key rotated by another instance is adopted
+    /// immediately instead of waiting for the TTL to elapse. The built-in manager performs at most
+    /// one forced refresh per short interval, so a flood of unrecognized key ids returns without
+    /// touching the database.
+    /// </summary>
+    Task ForceRefreshKeysAsync(CancellationToken cancellationToken = default) => RefreshKeysAsync(cancellationToken);
 
     Task<IReadOnlyList<RsaSecurityKey>> GetValidKeysAsync(CancellationToken cancellationToken = default);
 
@@ -39,6 +63,15 @@ public interface IKeyManager
     Task<IReadOnlyList<RsaSecurityKey>> GetLogoutHintValidationKeysAsync(
         CancellationToken cancellationToken = default)
         => GetValidKeysAsync(cancellationToken);
+
+    /// <summary>
+    /// The synchronous <c>IN-31</c> logout-hint validation set from the in-memory public-key
+    /// snapshot: unexpired keys plus keys that expired within
+    /// <see cref="IdentityConstants.LogoutHintRetiredKeyHours"/>. No database round trip and no
+    /// private-key decryption runs on this read path.
+    /// </summary>
+    IReadOnlyList<RsaSecurityKey> GetLogoutHintValidationKeys()
+        => GetValidationKeys().OfType<RsaSecurityKey>().ToList();
     Task<bool> NeedsKeyRotationAsync(CancellationToken cancellationToken = default);
     Task RotateKeyAsync(CancellationToken cancellationToken = default);
     Task InitializationCompleted { get; }
@@ -75,8 +108,16 @@ public class KeyManager : IKeyManager
     private readonly TaskCompletionSource<bool> _initializationTcs = new();
     private readonly object _keyLock = new();
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
+    private readonly TimeProvider _timeProvider;
+    private readonly TimeSpan _refreshTtl;
+    private readonly TimeSpan _forcedRefreshMinInterval;
+    private long _lastRefreshTimestamp;
+    private long _lastForcedRefreshTimestamp;
     private RsaSecurityKey? _currentKey;
-    private IReadOnlyList<SecurityKey> _validationKeys = Array.Empty<SecurityKey>();
+    private IReadOnlyList<KeySnapshotEntry> _validationKeys = Array.Empty<KeySnapshotEntry>();
+    private IReadOnlyList<KeySnapshotEntry> _logoutHintKeys = Array.Empty<KeySnapshotEntry>();
+
+    private readonly record struct KeySnapshotEntry(RsaSecurityKey Key, DateTimeOffset ExpiresAt);
 
     public Task InitializationCompleted => _initializationTcs.Task;
 
@@ -84,10 +125,29 @@ public class KeyManager : IKeyManager
         IServiceScopeFactory scopeFactory,
         IPrivateKeyProtector protector,
         ILogger<KeyManager> logger)
+        : this(
+            scopeFactory,
+            protector,
+            logger,
+            TimeProvider.System,
+            TimeSpan.FromSeconds(IdentityConstants.KeyRefreshTtlSeconds))
+    {
+    }
+
+    internal KeyManager(
+        IServiceScopeFactory scopeFactory,
+        IPrivateKeyProtector protector,
+        ILogger<KeyManager> logger,
+        TimeProvider timeProvider,
+        TimeSpan refreshTtl)
     {
         _scopeFactory = scopeFactory;
         _protector = protector;
         _logger = logger;
+        _timeProvider = timeProvider;
+        _refreshTtl = refreshTtl;
+        _forcedRefreshMinInterval =
+            TimeSpan.FromSeconds(IdentityConstants.KeyForcedRefreshMinIntervalSeconds);
 
         // Fire and forget: a constructor cannot await. Failures travel through _initializationTcs
         // to the `await keyManager.InitializationCompleted` in Program.cs, so a failed
@@ -160,16 +220,16 @@ public class KeyManager : IKeyManager
         {
             if (_currentKey is null)
             {
-                return _validationKeys;
+                return _validationKeys.Select(entry => (SecurityKey)entry.Key).ToList();
             }
 
             // The normal path: a successfully refreshed snapshot always contains the current key,
             // so it is returned as is, with no extra allocation.
-            foreach (var key in _validationKeys)
+            foreach (var entry in _validationKeys)
             {
-                if (key.KeyId == _currentKey.KeyId)
+                if (entry.Key.KeyId == _currentKey.KeyId)
                 {
-                    return _validationKeys;
+                    return _validationKeys.Select(item => (SecurityKey)item.Key).ToList();
                 }
             }
 
@@ -181,27 +241,82 @@ public class KeyManager : IKeyManager
             // has just issued until the next rotation (15 days) or a restart — with the exception
             // swallowed into a single CleanupWorker log line and every health check still green.
             var withCurrentKey = new List<SecurityKey>(_validationKeys.Count + 1);
-            withCurrentKey.AddRange(_validationKeys);
+            foreach (var entry in _validationKeys)
+            {
+                withCurrentKey.Add(entry.Key);
+            }
+
             withCurrentKey.Add(_currentKey);
             return withCurrentKey;
         }
     }
 
+    /// <summary>
+    /// The synchronous logout-hint validation set (<c>IN-31</c>) from the in-memory public-key
+    /// snapshot: unexpired keys plus keys that expired within
+    /// <see cref="IdentityConstants.LogoutHintRetiredKeyHours"/>. No database round trip and no
+    /// private-key decryption runs here.
+    /// </summary>
+    public IReadOnlyList<RsaSecurityKey> GetLogoutHintValidationKeys()
+    {
+        lock (_keyLock)
+        {
+            var cutoff = _timeProvider.GetUtcNow().AddHours(-IdentityConstants.LogoutHintRetiredKeyHours);
+            var keys = new List<RsaSecurityKey>(_logoutHintKeys.Count + 1);
+            var currentIncluded = false;
+            foreach (var entry in _logoutHintKeys)
+            {
+                if (entry.ExpiresAt <= cutoff)
+                {
+                    continue;
+                }
+
+                keys.Add(entry.Key);
+                if (_currentKey is not null && entry.Key.KeyId == _currentKey.KeyId)
+                {
+                    currentIncluded = true;
+                }
+            }
+
+            if (_currentKey is not null && !currentIncluded)
+            {
+                keys.Add(_currentKey);
+            }
+
+            return keys;
+        }
+    }
+
     private async Task RefreshValidationKeysAsync(CancellationToken cancellationToken = default)
     {
-        var keys = await LoadValidKeysAsync(cancellationToken);
+        using var scope = _scopeFactory.CreateScope();
+        var keyRepo = scope.ServiceProvider.GetRequiredService<ISecurityKeyRepository>();
+        var validEntities = await keyRepo.GetValidKeysAsync(cancellationToken);
+        var hintEntities = await keyRepo.GetLogoutHintKeysAsync(cancellationToken);
 
-        // Validation only needs public keys. LoadValidKeysAsync returns keys that carry their
+        // Validation only needs public keys. LoadKeysWithExpiry returns keys that carry their
         // private half (whether decryption succeeds doubles as the admission test for "does this
         // instance still hold this key"; see the comments on LoadValidKeysAsync), so only the public
         // part goes into the snapshot — that field is long-lived on a singleton, and there is no
         // reason for private key material to stay resident in it.
-        var publicOnlyKeys = new List<SecurityKey>(keys.Count);
-        foreach (var key in keys)
+        var publicOnlyKeys = ToPublicOnlyEntries(LoadKeysWithExpiry(validEntities), out var validKeyIds);
+
+        // The logout-hint snapshot additionally carries keys that expired within the IN-31 window.
+        // Entries already in the valid snapshot are reused; only the additional retired keys are
+        // decrypted (still through the same admission test).
+        var logoutHintKeys = new List<KeySnapshotEntry>(publicOnlyKeys);
+        var cutoff = _timeProvider.GetUtcNow().AddHours(-IdentityConstants.LogoutHintRetiredKeyHours);
+        foreach (var (key, expiresAt) in LoadKeysWithExpiry(hintEntities))
         {
-            publicOnlyKeys.Add(ToPublicOnlyKey(key));
-            // The private key copy is finished with here; do not wait for the GC finalizer.
+            if (validKeyIds.Contains(key.KeyId) || expiresAt <= cutoff)
+            {
+                key.Rsa?.Dispose();
+                continue;
+            }
+
+            var publicKey = ToPublicOnlyKey(key);
             key.Rsa?.Dispose();
+            logoutHintKeys.Add(new KeySnapshotEntry(publicKey, expiresAt));
         }
 
         lock (_keyLock)
@@ -211,7 +326,43 @@ public class KeyManager : IKeyManager
             // validation throw ObjectDisposedException mid-flight. Rotation happens once every 15
             // days, so the GC can have it.
             _validationKeys = publicOnlyKeys;
+            _logoutHintKeys = logoutHintKeys;
         }
+
+        Volatile.Write(ref _lastRefreshTimestamp, _timeProvider.GetTimestamp());
+    }
+
+    private static List<KeySnapshotEntry> ToPublicOnlyEntries(
+        List<(RsaSecurityKey Key, DateTimeOffset ExpiresAt)> keys,
+        out HashSet<string?> keyIds)
+    {
+        keyIds = new HashSet<string?>(StringComparer.Ordinal);
+        var publicOnlyKeys = new List<KeySnapshotEntry>(keys.Count);
+        foreach (var (key, expiresAt) in keys)
+        {
+            publicOnlyKeys.Add(new KeySnapshotEntry(ToPublicOnlyKey(key), expiresAt));
+            if (key.KeyId is not null)
+            {
+                keyIds.Add(key.KeyId);
+            }
+
+            // The private key copy is finished with here; do not wait for the GC finalizer.
+            key.Rsa?.Dispose();
+        }
+
+        return publicOnlyKeys;
+    }
+
+    private bool IsSnapshotFresh()
+    {
+        var last = Volatile.Read(ref _lastRefreshTimestamp);
+        return last != 0 && _timeProvider.GetElapsedTime(last) < _refreshTtl;
+    }
+
+    private bool IsForcedRefreshThrottled()
+    {
+        var last = Volatile.Read(ref _lastForcedRefreshTimestamp);
+        return last != 0 && _timeProvider.GetElapsedTime(last) < _forcedRefreshMinInterval;
     }
 
     /// <summary>
@@ -231,7 +382,11 @@ public class KeyManager : IKeyManager
         CancellationToken cancellationToken = default)
     {
         await _initializationTcs.Task.WaitAsync(cancellationToken);
-        return await LoadValidKeysAsync(cancellationToken);
+        using var scope = _scopeFactory.CreateScope();
+        var keyRepo = scope.ServiceProvider.GetRequiredService<ISecurityKeyRepository>();
+        return LoadKeysWithExpiry(await keyRepo.GetValidKeysAsync(cancellationToken))
+            .Select(entry => entry.Key)
+            .ToList();
     }
 
     /// <inheritdoc cref="IKeyManager.GetLogoutHintValidationKeysAsync"/>
@@ -241,34 +396,96 @@ public class KeyManager : IKeyManager
         await _initializationTcs.Task.WaitAsync(cancellationToken);
         using var scope = _scopeFactory.CreateScope();
         var keyRepo = scope.ServiceProvider.GetRequiredService<ISecurityKeyRepository>();
-        return LoadKeys(await keyRepo.GetLogoutHintKeysAsync(cancellationToken));
+        return LoadKeysWithExpiry(await keyRepo.GetLogoutHintKeysAsync(cancellationToken))
+            .Select(entry => entry.Key)
+            .ToList();
+    }
+
+    /// <inheritdoc />
+    public Task RefreshKeysAsync(CancellationToken cancellationToken = default) =>
+        RefreshKeysCoreAsync(force: true, throttle: false, cancellationToken);
+
+    /// <inheritdoc />
+    public Task EnsureSigningKeyAsync(CancellationToken cancellationToken = default) =>
+        RefreshKeysCoreAsync(force: false, throttle: false, cancellationToken);
+
+    /// <inheritdoc />
+    public Task ForceRefreshKeysAsync(CancellationToken cancellationToken = default) =>
+        RefreshKeysCoreAsync(force: true, throttle: true, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task SyncActiveKeyAsync(CancellationToken cancellationToken = default)
+    {
+        await _initializationTcs.Task.WaitAsync(cancellationToken);
+        using (var probe = _scopeFactory.CreateScope())
+        {
+            var activeKey = await probe.ServiceProvider.GetRequiredService<ISecurityKeyRepository>()
+                .GetActiveKeyAsync(cancellationToken);
+            if (activeKey is null || string.Equals(GetCurrentKey().KeyId, activeKey.KeyId, StringComparison.Ordinal))
+            {
+                return;
+            }
+        }
+
+        await RefreshKeysCoreAsync(force: true, throttle: false, cancellationToken);
     }
 
     /// <summary>
     /// Reconciles this process with the database-backed key ring. The asynchronous gate prevents a
     /// burst of requests carrying the same newly-rotated <c>kid</c> from all decrypting and replacing
-    /// the same key material concurrently.
+    /// the same key material concurrently. The signing hot path passes <paramref name="force"/> as
+    /// false: the freshness check then runs before the gate (and again inside it), so a recent
+    /// snapshot returns without touching the semaphore or the database. Throttled forced refreshes
+    /// additionally have their own minimum interval: a request that arrives inside that window
+    /// returns without touching the database, so attacker-chosen unknown <c>kid</c> values cannot
+    /// force a full key-ring reload per token validation.
     /// </summary>
-    public async Task RefreshKeysAsync(CancellationToken cancellationToken = default)
+    private async Task RefreshKeysCoreAsync(bool force, bool throttle, CancellationToken cancellationToken)
     {
         await _initializationTcs.Task.WaitAsync(cancellationToken);
+        if (!force && IsSnapshotFresh())
+        {
+            return;
+        }
+
+        if (throttle && IsForcedRefreshThrottled())
+        {
+            return;
+        }
+
         await _refreshLock.WaitAsync(cancellationToken);
         try
         {
-            using var scope = _scopeFactory.CreateScope();
-            var keyRepo = scope.ServiceProvider.GetRequiredService<ISecurityKeyRepository>();
-            var activeKey = await keyRepo.GetActiveKeyAsync(cancellationToken);
-
-            if (activeKey is null ||
-                string.Equals(GetCurrentKey().KeyId, activeKey.KeyId, StringComparison.Ordinal))
+            if (!force && IsSnapshotFresh())
             {
                 return;
             }
 
-            SetCurrentKey(LoadKeyFromEntity(activeKey));
-            _logger.LogInformation(
-                "Adopted signing key {KeyId} created by another service instance",
-                activeKey.KeyId);
+            if (throttle && IsForcedRefreshThrottled())
+            {
+                return;
+            }
+
+            if (throttle)
+            {
+                // Record the attempt before the first I/O so concurrent forced refreshes waiting
+                // on the gate observe the window even if this refresh fails.
+                Volatile.Write(ref _lastForcedRefreshTimestamp, _timeProvider.GetTimestamp());
+            }
+
+            using var scope = _scopeFactory.CreateScope();
+            var keyRepo = scope.ServiceProvider.GetRequiredService<ISecurityKeyRepository>();
+            var activeKey = await keyRepo.GetActiveKeyAsync(cancellationToken);
+
+            if (activeKey is not null &&
+                !string.Equals(GetCurrentKey().KeyId, activeKey.KeyId, StringComparison.Ordinal))
+            {
+                SetCurrentKey(LoadKeyFromEntity(activeKey));
+                _logger.LogInformation(
+                    "Adopted signing key {KeyId} created by another service instance",
+                    activeKey.KeyId);
+            }
+
             await RefreshValidationKeysAsync(cancellationToken);
         }
         finally
@@ -297,27 +514,15 @@ public class KeyManager : IKeyManager
     /// <see cref="ObjectDisposedException"/>.
     /// </para>
     /// </summary>
-    private async Task<IReadOnlyList<RsaSecurityKey>> LoadValidKeysAsync(
-        CancellationToken cancellationToken = default)
+    private List<(RsaSecurityKey Key, DateTimeOffset ExpiresAt)> LoadKeysWithExpiry(
+        IEnumerable<SecurityKeyEntity> keyEntities)
     {
-        using var scope = _scopeFactory.CreateScope();
-        var keyRepo = scope.ServiceProvider.GetRequiredService<ISecurityKeyRepository>();
-        return LoadKeys(await keyRepo.GetValidKeysAsync(cancellationToken));
-    }
-
-    /// <summary>
-    /// Loads each entity through private-key decryption; an entity whose key no longer decrypts
-    /// under this instance's master key is logged as a Warning and skipped (see
-    /// <see cref="LoadValidKeysAsync"/> for why it must not fall back to the public columns).
-    /// </summary>
-    private List<RsaSecurityKey> LoadKeys(IEnumerable<SecurityKeyEntity> keyEntities)
-    {
-        var keys = new List<RsaSecurityKey>();
+        var keys = new List<(RsaSecurityKey Key, DateTimeOffset ExpiresAt)>();
         foreach (var entity in keyEntities)
         {
             try
             {
-                keys.Add(LoadKeyFromEntity(entity));
+                keys.Add((LoadKeyFromEntity(entity), entity.ExpiresAt));
             }
             catch (CryptographicException ex)
             {
@@ -329,6 +534,13 @@ public class KeyManager : IKeyManager
     }
 
     /// <summary>
+    /// Loads each entity through private-key decryption; an entity whose key no longer decrypts
+    /// under this instance's master key is logged as a Warning and skipped (see
+    /// <see cref="LoadValidKeysAsync"/> for why it must not fall back to the public columns).
+    /// </summary>
+
+
+    /// <summary>
     /// The rotation window: a key enters it once less than half of its total lifetime remains
     /// (SPEC AC-FR-04/05).
     /// <para>
@@ -337,7 +549,7 @@ public class KeyManager : IKeyManager
     /// than half remaining" for the latter — so rotation could only ever happen <b>after</b> a key
     /// had expired. JWKS publishes unexpired keys only (<c>GetValidKeysAsync</c> filters on
     /// <c>ExpiresAt &gt; now</c>), so between the moment a key expired and the next CleanupWorker
-    /// tick (up to 24h) JWKS returned an empty array: downstream microservices had no public key at
+    /// tick (up to one cleanup interval) JWKS returned an empty array: downstream microservices had no public key at
     /// all and every token failed validation, while this service kept signing with the expired key
     /// still held in memory.
     /// </para>

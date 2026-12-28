@@ -118,7 +118,7 @@ public sealed class KeyRotationTimelineTests : IDisposable
                 (await _keyManager.GetValidKeysAsync()).Count > 0,
                 $"JWKS is empty on day {day} before the CleanupWorker tick—downstream services would fetch zero public keys at this point");
 
-            // CleanupWorker ticks once every 24h.
+            // CleanupWorker ticks once every cleanup interval (currently 1h).
             if (await _keyManager.NeedsKeyRotationAsync())
             {
                 await _keyManager.RotateKeyAsync();

@@ -14,10 +14,19 @@ public class AccountLoginInfoService : IAccountLoginInfoService
 
     public async Task UpdateAsync(AccountEntity account, string? clientIp, string authMethod, CancellationToken cancellationToken = default)
     {
-        account.LastLoginAt = DateTimeOffset.UtcNow;
+        var loginAt = DateTimeOffset.UtcNow;
+        account.LastLoginAt = loginAt;
         account.LastLoginIp = clientIp;
         account.LastLoginMethod = authMethod;
         account.TotalLoginCount++;
-        await _accountRepository.UpdateAsync(account, cancellationToken);
+
+        // One atomic SQL update: the counter increment is evaluated by the database, so concurrent
+        // logins cannot overwrite each other's increment with a stale in-memory value.
+        await _accountRepository.RecordLoginAsync(
+            account,
+            loginAt,
+            clientIp,
+            authMethod,
+            cancellationToken);
     }
 }

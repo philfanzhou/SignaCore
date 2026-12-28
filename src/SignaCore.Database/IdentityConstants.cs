@@ -11,6 +11,23 @@ public static class IdentityConstants
 
     public const int KeyRotationDays = 30;
 
+    /// <summary>
+    /// Freshness TTL of the in-memory signing/validation key snapshot. A token signature or JWKS
+    /// read within this window never queries the database; the value is far below the minimum
+    /// key-retirement overlap (half of <see cref="KeyRotationDays"/>) and the 2-hour default token
+    /// lifetime, so a rotation performed by another instance is adopted within one minute and a
+    /// token signed by the previous key stays verifiable for the whole overlap.
+    /// </summary>
+    public const int KeyRefreshTtlSeconds = 60;
+
+    /// <summary>
+    /// Minimum interval between two forced key-ring refreshes triggered by unknown JWT
+    /// <c>kid</c> values. Repeated forced refreshes inside this window return immediately without
+    /// querying the database, so a flood of crafted tokens cannot turn token validation into a
+    /// per-request database read and private-key decryption.
+    /// </summary>
+    public const int KeyForcedRefreshMinIntervalSeconds = 3;
+
     // HKDF derivation parameters. Each name states which position it occupies in
     // HKDF.DeriveKey(hash, ikm, len, salt, info) — the one that used to be called MasterKeyInfo is
     // in fact passed in the salt position.
@@ -20,7 +37,13 @@ public static class IdentityConstants
     public const string MasterKeyHkdfInfo = "RSA-Private-Key-Encryption";
     public const string PrivateKeyHkdfInfo = "RSA-Private-Key-Encrypt";
 
-    public const int CleanupIntervalHours = 24;
+    public const int CleanupIntervalHours = 1;
+
+    /// <summary>The upper bound of rows one cleanup batch deletes.</summary>
+    public const int CleanupBatchSize = 1000;
+
+    /// <summary>The upper bound of cleanup batches one repository cleanup call runs per round.</summary>
+    public const int CleanupMaxBatchesPerRound = 100;
 
     public const string GrantTypePassword = "password";
     public const string GrantTypeSms = "sms";
@@ -145,6 +168,13 @@ public static class IdentityConstants
     public const int MaxNicknameLength = 100;
     public const int MaxKeyNameLength = 100;
     public const int MaxProviderNameLength = 100;
+
+    /// <summary>
+    /// The hard bound of account ids one <c>POST /api/gateway/users/batch</c> call may request.
+    /// The admin console's largest batch caller asks for at most one page of 100 accounts, so 200
+    /// leaves headroom without allowing an unbounded ID list.
+    /// </summary>
+    public const int MaxGatewayBatchUserIds = 200;
     public const int MaxProviderUserIdLength = 256;
     public const int MaxDirectoryKeyLength = 64;
     public const int MaxRefreshTokenLength = 256;

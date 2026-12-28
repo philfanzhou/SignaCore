@@ -122,7 +122,16 @@ public sealed class OidcLogoutPreparation(
         // admits a token signed by a just-rotated key.
         await keyManager.RefreshKeysAsync(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        var keys = await keyManager.GetLogoutHintValidationKeysAsync(cancellationToken);
+        var keys = keyManager.GetLogoutHintValidationKeys();
+        if (OidcLogoutHintValidator.TryReadKeyId(idTokenHint, out var hintKeyId)
+            && !keys.Any(key => string.Equals(key.KeyId, hintKeyId, StringComparison.Ordinal)))
+        {
+            // Unknown kid: adopt a key rotated by another instance immediately, still from the
+            // in-memory snapshot — no private-key decryption happens on this read path.
+            await keyManager.ForceRefreshKeysAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            keys = keyManager.GetLogoutHintValidationKeys();
+        }
         cancellationToken.ThrowIfCancellationRequested();
         if (!OidcLogoutHintValidator.TryValidate(
                 idTokenHint, app.AppId, jwtOptions.Issuer, keys, now, out var subject, out var sessionId))

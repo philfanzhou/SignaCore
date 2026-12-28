@@ -340,7 +340,7 @@ public sealed class AuthorizationCodeRedemption(
             }
         }
 
-        await keyManager.RefreshKeysAsync(cancellationToken);
+        await keyManager.EnsureSigningKeyAsync(cancellationToken);
         var signingKey = keyManager.GetCurrentKey();
 
         var descriptor = new InteractiveAccessTokenDescriptor(

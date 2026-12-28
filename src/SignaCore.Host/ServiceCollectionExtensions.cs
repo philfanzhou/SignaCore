@@ -221,6 +221,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IUnitOfWork, EfCoreUnitOfWork>();
 
         // ---- Gateway Validation Service ----
+        // The verification cache and BCrypt concurrency gate are shared across request scopes;
+        // the validation service itself stays scoped with its request-bound repository.
+        services.AddSingleton<AppSecretVerificationCache>();
         services.AddScoped<GatewayValidationService>();
 
         // ---- Shared admin login state commit path (legacy console + management session) ----
@@ -602,7 +605,7 @@ public static class ServiceCollectionExtensions
                             return;
                         }
 
-                        await manager.RefreshKeysAsync(context.HttpContext.RequestAborted);
+                        await manager.ForceRefreshKeysAsync(context.HttpContext.RequestAborted);
                     }
                 };
                 options.TokenValidationParameters = new TokenValidationParameters
@@ -729,6 +732,7 @@ public static class ServiceCollectionExtensions
         });
         services.AddSingleton<IPasswordHasher, BCryptPasswordHasher>();
         services.AddSingleton<PasswordDecoyHash>();
+        services.AddSingleton<BcryptWorkGate>();
         services.AddSingleton<IPasswordPolicy, DefaultPasswordPolicy>();
         return services;
     }

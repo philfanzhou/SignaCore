@@ -20,6 +20,13 @@ Primary interface: hosted background service.
 
 Relevant tables: refresh_tokens, otps, and login_attempts. PostgreSQL migrations live in Database, while SQLite uses its provider-specific migration assembly.
 
+## Batching
+
+The worker runs every `IdentityConstants.CleanupIntervalHours` (1 h). Each repository cleanup call
+deletes in keyset batches of `IdentityConstants.CleanupBatchSize` (1000) rows, at most
+`IdentityConstants.CleanupMaxBatchesPerRound` (100) batches per round, so a round never holds one
+long transaction over the whole retention window.
+
 ## Design constraints
 
 - Domain code does not depend on the web host.

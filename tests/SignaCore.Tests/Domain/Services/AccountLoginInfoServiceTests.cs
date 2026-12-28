@@ -9,9 +9,16 @@ namespace SignaCore.Tests.Domain.Services;
 public class AccountLoginInfoServiceTests
 {
     [Fact]
-    public async Task UpdateAsync_UpdatesFieldsAndStagesAccount()
+    public async Task UpdateAsync_UpdatesFieldsAndRecordsAtomicLogin()
     {
         var accountRepoMock = new Mock<IAccountRepository>();
+        accountRepoMock.Setup(r => r.RecordLoginAsync(
+                It.IsAny<AccountEntity>(),
+                It.IsAny<DateTimeOffset>(),
+                "10.0.0.1",
+                "Password",
+                TestContext.Current.CancellationToken))
+            .ReturnsAsync(1);
         var service = new AccountLoginInfoService(accountRepoMock.Object);
         var account = new AccountEntity
         {
@@ -28,15 +35,27 @@ public class AccountLoginInfoServiceTests
         Assert.Equal(5, account.TotalLoginCount);
         Assert.NotNull(account.LastLoginAt);
         Assert.True(account.LastLoginAt > DateTimeOffset.UtcNow.AddSeconds(-5));
-        accountRepoMock.Verify(r => r.UpdateAsync(account, TestContext.Current.CancellationToken), Times.Once);
+        accountRepoMock.Verify(r => r.RecordLoginAsync(
+            account,
+            account.LastLoginAt!.Value,
+            "10.0.0.1",
+            "Password",
+            TestContext.Current.CancellationToken), Times.Once);
+        accountRepoMock.Verify(r => r.UpdateAsync(It.IsAny<AccountEntity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
+
     [Fact]
     public async Task UpdateAsync_WhenRepositoryObservesCancellation_PropagatesCancellation()
     {
         using var cancellation = new CancellationTokenSource();
         var repository = new Mock<IAccountRepository>(MockBehavior.Strict);
         var account = new AccountEntity { Id = Guid.NewGuid() };
-        repository.Setup(value => value.UpdateAsync(account, cancellation.Token))
+        repository.Setup(value => value.RecordLoginAsync(
+                account,
+                It.IsAny<DateTimeOffset>(),
+                "192.0.2.1",
+                "password",
+                cancellation.Token))
             .Callback(() => cancellation.Cancel())
             .Throws(() => new OperationCanceledException(cancellation.Token));
 
@@ -45,7 +64,12 @@ public class AccountLoginInfoServiceTests
                 account, "192.0.2.1", "password", cancellation.Token));
 
         Assert.Equal(cancellation.Token, exception.CancellationToken);
-        repository.Verify(value => value.UpdateAsync(account, cancellation.Token), Times.Once);
+        repository.Verify(value => value.RecordLoginAsync(
+            account,
+            It.IsAny<DateTimeOffset>(),
+            "192.0.2.1",
+            "password",
+            cancellation.Token), Times.Once);
         repository.VerifyNoOtherCalls();
     }
 }

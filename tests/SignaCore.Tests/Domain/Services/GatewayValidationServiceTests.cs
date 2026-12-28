@@ -2,6 +2,7 @@ using Moq;
 using SignaCore.Database.Entity;
 using SignaCore.Database.Repositories;
 using SignaCore.Domain.Services;
+using SignaCore.Tests.Host.HealthChecks;
 using Xunit;
 
 namespace SignaCore.Tests.Domain.Services;
@@ -27,6 +28,25 @@ public class GatewayValidationServiceTests
             IsActive = true,
             CreatedAt = DateTimeOffset.UtcNow,
             CallbackExpiresAt = DateTimeOffset.UtcNow.AddDays(1)
+        };
+    }
+
+    /// <summary>Occupies the only BCrypt permit until the returned action is invoked.</summary>
+    private static async Task<Action> HoldTheOnlyPermitAsync(BcryptWorkGate gate, CancellationToken cancellationToken)
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holder = Task.Run(async () => await gate.RunAsync(() =>
+        {
+            entered.SetResult();
+            release.Task.GetAwaiter().GetResult();
+            return true;
+        }), cancellationToken);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+        return () =>
+        {
+            release.SetResult();
+            holder.GetAwaiter().GetResult();
         };
     }
 
@@ -184,5 +204,153 @@ public class GatewayValidationServiceTests
 
         Assert.False(result.IsSuccess);
         Assert.Equal("AppSecret mismatch", result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task ValidateAsync_RepeatedValidCredentials_SkipsBcryptAndStillReadsTheLiveRegistration()
+    {
+        var app = CreateActiveApp();
+        var repoMock = CreateAppRegRepoMock(app);
+        var cache = new AppSecretVerificationCache(
+            new ManualTimeProvider(), TimeSpan.FromSeconds(30), 16);
+        using var gate = new BcryptWorkGate(1);
+        var service = new GatewayValidationService(repoMock.Object, cache, gate);
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        var first = await service.ValidateAsync("testapp", "testsecret", cancellationToken);
+        Assert.True(first.IsSuccess);
+
+        // The only BCrypt permit is held: a cached verification must not wait for it.
+        var release = await HoldTheOnlyPermitAsync(gate, cancellationToken);
+        var second = await service.ValidateAsync("testapp", "testsecret", cancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+        release();
+
+        Assert.True(second.IsSuccess);
+        Assert.Same(app, second.App);
+        repoMock.Verify(
+            repository => repository.GetByAppIdAsync("testapp", It.IsAny<CancellationToken>()),
+            Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task ValidateAsync_WrongSecretIsNotCached()
+    {
+        var app = CreateActiveApp();
+        var repoMock = CreateAppRegRepoMock(app);
+        var cache = new AppSecretVerificationCache(
+            new ManualTimeProvider(), TimeSpan.FromSeconds(30), 16);
+        using var gate = new BcryptWorkGate(2);
+        var service = new GatewayValidationService(repoMock.Object, cache, gate);
+
+        var wrongFirst = await service.ValidateAsync(
+            "testapp", "wrongsecret", TestContext.Current.CancellationToken);
+        var wrongSecond = await service.ValidateAsync(
+            "testapp", "wrongsecret", TestContext.Current.CancellationToken);
+        var correct = await service.ValidateAsync(
+            "testapp", "testsecret", TestContext.Current.CancellationToken);
+
+        Assert.False(wrongFirst.IsSuccess);
+        Assert.False(wrongSecond.IsSuccess);
+        Assert.True(correct.IsSuccess);
+        repoMock.Verify(
+            repository => repository.GetByAppIdAsync("testapp", It.IsAny<CancellationToken>()),
+            Times.Exactly(3));
+    }
+
+    [Fact]
+    public async Task ValidateAsync_AfterCacheTtlElapsed_VerifiesAgain()
+    {
+        var app = CreateActiveApp();
+        var repoMock = CreateAppRegRepoMock(app);
+        var time = new ManualTimeProvider();
+        var cache = new AppSecretVerificationCache(time, TimeSpan.FromSeconds(30), 16);
+        using var gate = new BcryptWorkGate(1);
+        var service = new GatewayValidationService(repoMock.Object, cache, gate);
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        Assert.True((await service.ValidateAsync("testapp", "testsecret", cancellationToken)).IsSuccess);
+        time.Advance(TimeSpan.FromSeconds(31));
+
+        // The only permit is held: an expired entry must verify again and wait for it.
+        var release = await HoldTheOnlyPermitAsync(gate, cancellationToken);
+        var pending = service.ValidateAsync("testapp", "testsecret", cancellationToken);
+        await Assert.ThrowsAsync<TimeoutException>(
+            () => pending.WaitAsync(TimeSpan.FromMilliseconds(500), cancellationToken));
+        release();
+
+        Assert.True((await pending).IsSuccess);
+        repoMock.Verify(
+            repository => repository.GetByAppIdAsync("testapp", It.IsAny<CancellationToken>()),
+            Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task ValidateAsync_AfterInvalidate_VerifiesAgain()
+    {
+        var app = CreateActiveApp();
+        var repoMock = CreateAppRegRepoMock(app);
+        var cache = new AppSecretVerificationCache(
+            new ManualTimeProvider(), TimeSpan.FromSeconds(30), 16);
+        using var gate = new BcryptWorkGate(1);
+        var service = new GatewayValidationService(repoMock.Object, cache, gate);
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        Assert.True((await service.ValidateAsync("testapp", "testsecret", cancellationToken)).IsSuccess);
+        cache.Invalidate("testapp");
+
+        var release = await HoldTheOnlyPermitAsync(gate, cancellationToken);
+        var pending = service.ValidateAsync("testapp", "testsecret", cancellationToken);
+        await Assert.ThrowsAsync<TimeoutException>(
+            () => pending.WaitAsync(TimeSpan.FromMilliseconds(500), cancellationToken));
+        release();
+
+        Assert.True((await pending).IsSuccess);
+        repoMock.Verify(
+            repository => repository.GetByAppIdAsync("testapp", It.IsAny<CancellationToken>()),
+            Times.Exactly(2));
+    }
+
+    /// <summary>
+    /// A cached verification never carries admission state: the next request decides on the live
+    /// registration, so deactivation, callback expiry and secret rotation take effect at once.
+    /// </summary>
+    [Fact]
+    public async Task ValidateAsync_CachedVerification_DoesNotCarryAdmissionState()
+    {
+        var current = CreateActiveApp();
+        var repoMock = new Mock<IAppRegistrationRepository>();
+        repoMock.Setup(r => r.GetByAppIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => current);
+        var cache = new AppSecretVerificationCache(
+            new ManualTimeProvider(), TimeSpan.FromSeconds(30), 16);
+        using var gate = new BcryptWorkGate(2);
+        var service = new GatewayValidationService(repoMock.Object, cache, gate);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        Assert.True((await service.ValidateAsync("testapp", "testsecret", cancellationToken)).IsSuccess);
+
+        var deactivated = CreateActiveApp();
+        deactivated.IsActive = false;
+        current = deactivated;
+        var disabled = await service.ValidateAsync("testapp", "testsecret", cancellationToken);
+
+        var expired = CreateActiveApp();
+        expired.CallbackExpiresAt = DateTimeOffset.UtcNow.AddHours(-1);
+        current = expired;
+        var expiredResult = await service.ValidateAsync("testapp", "testsecret", cancellationToken);
+
+        var rotated = CreateActiveApp("testapp", "a-different-secret");
+        current = rotated;
+        var rotatedResult = await service.ValidateAsync("testapp", "testsecret", cancellationToken);
+
+        Assert.False(disabled.IsSuccess);
+        Assert.Equal("App is disabled", disabled.ErrorMessage);
+        Assert.False(expiredResult.IsSuccess);
+        Assert.Equal("App registration has expired", expiredResult.ErrorMessage);
+        Assert.False(rotatedResult.IsSuccess);
+        Assert.Equal("AppSecret mismatch", rotatedResult.ErrorMessage);
+        repoMock.Verify(
+            repository => repository.GetByAppIdAsync("testapp", It.IsAny<CancellationToken>()),
+            Times.Exactly(4));
     }
 }

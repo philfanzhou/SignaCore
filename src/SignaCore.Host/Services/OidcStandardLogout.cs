@@ -122,7 +122,14 @@ public sealed class OidcStandardLogout(
 
         await keyManager.RefreshKeysAsync(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        var keys = await keyManager.GetLogoutHintValidationKeysAsync(cancellationToken);
+        var keys = keyManager.GetLogoutHintValidationKeys();
+        if (OidcLogoutHintValidator.TryReadKeyId(idTokenHint, out var hintKeyId)
+            && !keys.Any(key => string.Equals(key.KeyId, hintKeyId, StringComparison.Ordinal)))
+        {
+            await keyManager.ForceRefreshKeysAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            keys = keyManager.GetLogoutHintValidationKeys();
+        }
         cancellationToken.ThrowIfCancellationRequested();
 
         await using var scope = scopeFactory.CreateAsyncScope();
