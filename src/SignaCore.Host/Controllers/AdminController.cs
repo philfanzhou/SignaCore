@@ -418,10 +418,10 @@ public class AdminController : ControllerBase
         var allApps = await dbContext.AppRegistrations
             .AsNoTracking()
             .Include(app => app.RedirectUris)
+            .OrderByDescending(app => app.CreatedAt)
             .ToListAsync(cancellationToken);
 
         var items = allApps
-            .OrderByDescending(app => app.CreatedAt)
             .Select(app => new AdminAppListItemResponse(
                 app.AppId,
                 app.AppName,
