@@ -353,4 +353,35 @@ public class GatewayValidationServiceTests
             repository => repository.GetByAppIdAsync("testapp", It.IsAny<CancellationToken>()),
             Times.Exactly(4));
     }
+
+    /// <summary>
+    /// The cache is keyed on the canonical registration AppId, not the request spelling, so a
+    /// client that changes the casing of its app id still hits the stored verification and an
+    /// invalidation with the canonical id removes it.
+    /// </summary>
+    [Fact]
+    public async Task ValidateAsync_UsesTheCanonicalAppIdForCacheLookupStoreAndInvalidation()
+    {
+        var app = CreateActiveApp("TestApp", "testsecret");
+        var repoMock = CreateAppRegRepoMock(app);
+        var cache = new AppSecretVerificationCache(
+            new ManualTimeProvider(), TimeSpan.FromSeconds(30), 16);
+        using var gate = new BcryptWorkGate(1);
+        var service = new GatewayValidationService(repoMock.Object, cache, gate);
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        var first = await service.ValidateAsync("testapp", "testsecret", cancellationToken);
+        Assert.True(first.IsSuccess);
+        Assert.Equal(app.AppSecretHash, cache.TryGetVerifiedHash("TestApp", "testsecret"));
+
+        // A different request casing shares the canonical entry and skips BCrypt.
+        var release = await HoldTheOnlyPermitAsync(gate, cancellationToken);
+        var second = await service.ValidateAsync("TESTAPP", "testsecret", cancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+        release();
+
+        Assert.True(second.IsSuccess);
+        cache.Invalidate("TestApp");
+        Assert.Null(cache.TryGetVerifiedHash("TestApp", "testsecret"));
+    }
 }

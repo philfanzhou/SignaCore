@@ -1,3 +1,5 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
@@ -836,6 +838,221 @@ public class KeyManagerTests : IDisposable
             entry.Message.Contains("failing closed", StringComparison.Ordinal));
         keyRepoMock.Verify(r => r.DeactivateAllActiveAsync(), Times.Never);
         keyRepoMock.Verify(r => r.AddAsync(It.IsAny<SecurityKeyEntity>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task GetValidationKeys_ExcludesExpiredKeysAtReadTime_AndRejectsTokensSignedWithThem()
+    {
+        SetEnvironmentMasterKey();
+
+        var time = new ManualTimeProvider();
+        var activeKey = CreateTestSecurityKeyEntity();
+        activeKey.KeyId = "expiring-key";
+        activeKey.ExpiresAt = time.GetUtcNow().AddMinutes(5);
+
+        var keyRepoMock = CreateKeyRepoMock();
+        keyRepoMock.Setup(r => r.GetActiveKeyAsync(It.IsAny<CancellationToken>())).ReturnsAsync(activeKey);
+        keyRepoMock.Setup(r => r.GetValidKeysAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { activeKey });
+        keyRepoMock.Setup(r => r.GetLogoutHintKeysAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { activeKey });
+
+        var keyManager = new KeyManager(
+            CreateMockScopeFactory(keyRepoMock).Object,
+            CreateProtector(),
+            NullLogger<KeyManager>.Instance,
+            time,
+            TimeSpan.FromSeconds(60));
+        await keyManager.InitializationCompleted;
+
+        var handler = new JwtSecurityTokenHandler();
+        var token = handler.WriteToken(new JwtSecurityToken(
+            new JwtHeader(new SigningCredentials(keyManager.GetCurrentKey(), "RS256")),
+            new JwtPayload(
+                "https://issuer.unit.test",
+                "unit-audience",
+                [new Claim("sub", Guid.NewGuid().ToString("D"))],
+                notBefore: null,
+                expires: DateTime.UtcNow.AddHours(1),
+                issuedAt: DateTime.UtcNow)));
+
+        TokenValidationParameters ValidationParameters(IReadOnlyList<SecurityKey> keys) => new()
+        {
+            ValidateIssuer = false,
+            ValidateAudience = false,
+            ValidateLifetime = false,
+            IssuerSigningKeys = keys,
+            ValidAlgorithms = ["RS256"]
+        };
+
+        var beforeExpiry = keyManager.GetValidationKeys();
+        Assert.Contains(beforeExpiry, key => key.KeyId == "expiring-key");
+        Assert.NotNull(handler.ValidateToken(token, ValidationParameters(beforeExpiry), out _));
+
+        time.Advance(TimeSpan.FromMinutes(10));
+
+        // The snapshot was not refreshed, but read-time expiry filtering drops the key: JWKS
+        // never publishes it and validation no longer accepts tokens signed with it.
+        var afterExpiry = keyManager.GetValidationKeys();
+        Assert.DoesNotContain(afterExpiry, key => key.KeyId == "expiring-key");
+        Assert.ThrowsAny<SecurityTokenException>(
+            () => handler.ValidateToken(token, ValidationParameters(afterExpiry), out _));
+    }
+
+    [Fact]
+    public async Task GetLogoutHintValidationKeys_DoesNotAppendAnExpiredCurrentKey()
+    {
+        SetEnvironmentMasterKey();
+
+        var time = new ManualTimeProvider();
+        var activeKey = CreateTestSecurityKeyEntity();
+        activeKey.KeyId = "expiring-current-key";
+        activeKey.ExpiresAt = time.GetUtcNow().AddMinutes(5);
+
+        var keyRepoMock = CreateKeyRepoMock();
+        keyRepoMock.Setup(r => r.GetActiveKeyAsync(It.IsAny<CancellationToken>())).ReturnsAsync(activeKey);
+        // The snapshot is empty (the stale state after a failed refresh), so only the
+        // current-key fallback could add the key to the logout-hint set.
+        keyRepoMock.Setup(r => r.GetValidKeysAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<SecurityKeyEntity>());
+        keyRepoMock.Setup(r => r.GetLogoutHintKeysAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<SecurityKeyEntity>());
+
+        var keyManager = new KeyManager(
+            CreateMockScopeFactory(keyRepoMock).Object,
+            CreateProtector(),
+            NullLogger<KeyManager>.Instance,
+            time,
+            TimeSpan.FromSeconds(60));
+        await keyManager.InitializationCompleted;
+
+        Assert.Contains(
+            keyManager.GetLogoutHintValidationKeys(),
+            key => key.KeyId == "expiring-current-key");
+
+        time.Advance(TimeSpan.FromMinutes(10));
+
+        Assert.DoesNotContain(
+            keyManager.GetLogoutHintValidationKeys(),
+            key => key.KeyId == "expiring-current-key");
+    }
+
+    [Fact]
+    public async Task SyncActiveKey_WhenTheSnapshotContainsAnExpiredKey_ReloadsTheRing()
+    {
+        SetEnvironmentMasterKey();
+
+        var time = new ManualTimeProvider();
+        var activeKey = CreateTestSecurityKeyEntity();
+        activeKey.KeyId = "active-key";
+        activeKey.ExpiresAt = time.GetUtcNow().AddDays(30);
+        var retiringKey = CreateTestSecurityKeyEntity();
+        retiringKey.KeyId = "retiring-key";
+        retiringKey.ExpiresAt = time.GetUtcNow().AddMinutes(5);
+
+        var validKeys = new[] { activeKey, retiringKey };
+        var keyRepoMock = CreateKeyRepoMock();
+        keyRepoMock.Setup(r => r.GetActiveKeyAsync(It.IsAny<CancellationToken>())).ReturnsAsync(activeKey);
+        keyRepoMock.Setup(r => r.GetValidKeysAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => validKeys);
+        keyRepoMock.Setup(r => r.GetLogoutHintKeysAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => validKeys);
+
+        var keyManager = new KeyManager(
+            CreateMockScopeFactory(keyRepoMock).Object,
+            CreateProtector(),
+            NullLogger<KeyManager>.Instance,
+            time,
+            TimeSpan.FromSeconds(60));
+        await keyManager.InitializationCompleted;
+        Assert.Contains(keyManager.GetValidationKeys(), key => key.KeyId == "retiring-key");
+
+        time.Advance(TimeSpan.FromMinutes(10));
+        validKeys = new[] { activeKey };
+        await keyManager.SyncActiveKeyAsync(TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain(keyManager.GetValidationKeys(), key => key.KeyId == "retiring-key");
+        keyRepoMock.Verify(r => r.GetValidKeysAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task SyncActiveKey_WhenTheActiveKeyProbeReturnsNull_ReloadsTheRing()
+    {
+        SetEnvironmentMasterKey();
+
+        var time = new ManualTimeProvider();
+        var activeKey = CreateTestSecurityKeyEntity();
+        activeKey.KeyId = "active-key";
+        activeKey.ExpiresAt = time.GetUtcNow().AddDays(30);
+
+        SecurityKeyEntity? probedActive = activeKey;
+        var validKeys = new[] { activeKey };
+        var keyRepoMock = CreateKeyRepoMock();
+        keyRepoMock.Setup(r => r.GetActiveKeyAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => probedActive);
+        keyRepoMock.Setup(r => r.GetValidKeysAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => validKeys);
+        keyRepoMock.Setup(r => r.GetLogoutHintKeysAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => validKeys);
+
+        var keyManager = new KeyManager(
+            CreateMockScopeFactory(keyRepoMock).Object,
+            CreateProtector(),
+            NullLogger<KeyManager>.Instance,
+            time,
+            TimeSpan.FromSeconds(60));
+        await keyManager.InitializationCompleted;
+
+        probedActive = null;
+        validKeys = Array.Empty<SecurityKeyEntity>();
+        await keyManager.SyncActiveKeyAsync(TestContext.Current.CancellationToken);
+
+        keyRepoMock.Verify(r => r.GetValidKeysAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
+        keyRepoMock.Verify(r => r.GetLogoutHintKeysAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task ForceRefreshKeys_AdoptsAKeyRotatedByAnotherInstance_ThenHonorsTheThrottleWindow()
+    {
+        SetEnvironmentMasterKey();
+
+        var originalKey = CreateTestSecurityKeyEntity();
+        originalKey.KeyId = "original-key";
+        var replacementKey = CreateTestSecurityKeyEntity();
+        replacementKey.KeyId = "replacement-key";
+        var laterKey = CreateTestSecurityKeyEntity();
+        laterKey.KeyId = "later-key";
+
+        var activeKey = originalKey;
+        var validKeys = new[] { originalKey };
+        var keyRepoMock = CreateKeyRepoMock();
+        keyRepoMock.Setup(r => r.GetActiveKeyAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => activeKey);
+        keyRepoMock.Setup(r => r.GetValidKeysAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => validKeys);
+
+        var time = new ManualTimeProvider();
+        var keyManager = new KeyManager(
+            CreateMockScopeFactory(keyRepoMock).Object,
+            CreateProtector(),
+            NullLogger<KeyManager>.Instance,
+            time,
+            TimeSpan.FromSeconds(60));
+        await keyManager.InitializationCompleted;
+        Assert.Equal("original-key", keyManager.GetCurrentKey().KeyId);
+
+        // An unknown kid causes a forced reconcile, which adopts the key the other instance rotated.
+        activeKey = replacementKey;
+        validKeys = new[] { replacementKey };
+        await keyManager.ForceRefreshKeysAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal("replacement-key", keyManager.GetCurrentKey().KeyId);
+        Assert.Contains(keyManager.GetValidationKeys(), key => key.KeyId == "replacement-key");
+
+        // A second rotation inside the throttle window is not observed yet.
+        activeKey = laterKey;
+        validKeys = new[] { laterKey };
+        await keyManager.ForceRefreshKeysAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("replacement-key", keyManager.GetCurrentKey().KeyId);
+
+        time.Advance(TimeSpan.FromSeconds(IdentityConstants.KeyForcedRefreshMinIntervalSeconds + 1));
+        await keyManager.ForceRefreshKeysAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal("later-key", keyManager.GetCurrentKey().KeyId);
+        Assert.Contains(keyManager.GetValidationKeys(), key => key.KeyId == "later-key");
     }
 
     public void Dispose()

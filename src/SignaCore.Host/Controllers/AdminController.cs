@@ -581,6 +581,7 @@ public class AdminController : ControllerBase
             }
         }
 
+        string? canonicalAppId = null;
         var result = await dbContext.ExecuteTransactionalAsync(async (transaction, operationToken) =>
         {
             // EV-09 needs the row lock before the family revocation below: a code issuance, a
@@ -594,6 +595,8 @@ public class AdminController : ControllerBase
                 await transaction.RollbackAsync(operationToken);
                 return false;
             }
+
+            canonicalAppId = app.AppId;
 
             if (validatedCallbackUrl is null)
             {
@@ -638,7 +641,7 @@ public class AdminController : ControllerBase
             return NotFound(new ErrorResponse("App not found."));
         }
 
-        secretCache?.Invalidate(appId);
+        secretCache?.Invalidate(canonicalAppId ?? appId);
         return Ok(new OperationResponse(true, "Callback configuration updated."));
     }
 
@@ -685,7 +688,7 @@ public class AdminController : ControllerBase
                 "Deactivate it and retry after retention cleanup removes them."));
         }
 
-        secretCache?.Invalidate(appId);
+        secretCache?.Invalidate(app.AppId);
         return Ok(new OperationResponse(true, "App deleted."));
     }
 

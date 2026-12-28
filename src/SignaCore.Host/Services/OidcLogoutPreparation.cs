@@ -119,15 +119,16 @@ public sealed class OidcLogoutPreparation(
 
         // IN-31: the ID token is validated in request memory only. Only this preparation check
         // ignores exp; the iat freshness bound still applies. The 24-hour retired-key window
-        // admits a token signed by a just-rotated key.
-        await keyManager.RefreshKeysAsync(cancellationToken);
+        // admits a token signed by a just-rotated key. The logout-hint set is read from the
+        // in-memory snapshot: no database read or private-key decryption runs on this path.
         cancellationToken.ThrowIfCancellationRequested();
         var keys = keyManager.GetLogoutHintValidationKeys();
         if (OidcLogoutHintValidator.TryReadKeyId(idTokenHint, out var hintKeyId)
             && !keys.Any(key => string.Equals(key.KeyId, hintKeyId, StringComparison.Ordinal)))
         {
-            // Unknown kid: adopt a key rotated by another instance immediately, still from the
-            // in-memory snapshot — no private-key decryption happens on this read path.
+            // Unknown kid: adopt a key rotated by another instance immediately. The forced
+            // reconcile is throttled and re-reads and decrypts the database key ring before the
+            // snapshot read below.
             await keyManager.ForceRefreshKeysAsync(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             keys = keyManager.GetLogoutHintValidationKeys();

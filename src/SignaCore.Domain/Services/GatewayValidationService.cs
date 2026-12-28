@@ -69,9 +69,11 @@ public class GatewayValidationService
             return GatewayAuthResult.Failure("AppSecret mismatch");
         }
 
-        // The cache only spares the BCrypt work for a credential pair already verified against the
-        // current secret hash; a rotated hash never matches a cached entry.
-        var verifiedHash = _secretCache.TryGetVerifiedHash(appId, appSecret);
+        // The cache is keyed on the canonical app.AppId from the live registration, so request
+        // casing never creates a second entry or misses invalidation. It only spares the BCrypt
+        // work for a credential pair already verified against the current secret hash; a rotated
+        // hash never matches a cached entry.
+        var verifiedHash = _secretCache.TryGetVerifiedHash(app.AppId, appSecret);
         if (!string.Equals(verifiedHash, app.AppSecretHash, StringComparison.Ordinal))
         {
             var verified = await _bcryptGate.RunAsync(
@@ -82,7 +84,7 @@ public class GatewayValidationService
                 return GatewayAuthResult.Failure("AppSecret mismatch");
             }
 
-            _secretCache.Store(appId, appSecret, app.AppSecretHash);
+            _secretCache.Store(app.AppId, appSecret, app.AppSecretHash);
         }
 
         return GatewayAuthResult.Success(app);

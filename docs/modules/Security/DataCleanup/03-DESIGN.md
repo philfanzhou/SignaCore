@@ -22,10 +22,15 @@ Relevant tables: refresh_tokens, otps, and login_attempts. PostgreSQL migrations
 
 ## Batching
 
-The worker runs every `IdentityConstants.CleanupIntervalHours` (1 h). Each repository cleanup call
-deletes in keyset batches of `IdentityConstants.CleanupBatchSize` (1000) rows, at most
+The worker runs every `IdentityConstants.CleanupIntervalHours` (1 h). Row-based repository cleanup
+calls delete in keyset batches of `IdentityConstants.CleanupBatchSize` (1000) rows, at most
 `IdentityConstants.CleanupMaxBatchesPerRound` (100) batches per round, so a round never holds one
 long transaction over the whole retention window.
+
+Interactive refresh-family cleanup bounds each batch by `IdentityConstants.CleanupBatchSize` (1000)
+family ids rather than rows. Each selected family is deleted child-first as a unit, so one batch
+can delete more than 1000 rows; the loop still runs at most
+`IdentityConstants.CleanupMaxBatchesPerRound` (100) batches per round.
 
 ## Design constraints
 

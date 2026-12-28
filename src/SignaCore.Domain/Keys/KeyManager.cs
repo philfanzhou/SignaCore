@@ -114,6 +114,7 @@ public class KeyManager : IKeyManager
     private long _lastRefreshTimestamp;
     private long _lastForcedRefreshTimestamp;
     private RsaSecurityKey? _currentKey;
+    private DateTimeOffset _currentKeyExpiresAt;
     private IReadOnlyList<KeySnapshotEntry> _validationKeys = Array.Empty<KeySnapshotEntry>();
     private IReadOnlyList<KeySnapshotEntry> _logoutHintKeys = Array.Empty<KeySnapshotEntry>();
 
@@ -159,8 +160,8 @@ public class KeyManager : IKeyManager
     {
         try
         {
-            var key = await LoadOrCreateKeyAsync();
-            SetCurrentKey(key);
+            var (key, expiresAt) = await LoadOrCreateKeyAsync();
+            SetCurrentKey(key, expiresAt);
             // The snapshot has to be refreshed before SetResult, or the first requests would see
             // an empty validation key set. Only the private variant, which does not await the TCS,
             // can be called here; the public GetValidKeysAsync would deadlock.
@@ -187,11 +188,12 @@ public class KeyManager : IKeyManager
         }
     }
 
-    private void SetCurrentKey(RsaSecurityKey key)
+    private void SetCurrentKey(RsaSecurityKey key, DateTimeOffset expiresAt)
     {
         lock (_keyLock)
         {
             _currentKey = key;
+            _currentKeyExpiresAt = expiresAt;
         }
     }
 
@@ -210,44 +212,50 @@ public class KeyManager : IKeyManager
     /// <para>
     /// The snapshot holds public keys only: signature validation does not need a private key, and
     /// this field lives on a singleton for the lifetime of the process. The current signing key
-    /// <see cref="_currentKey"/> still carries its private key and is merged into the result
-    /// unconditionally, but that is the issuing key and has to stay resident anyway.
+    /// <see cref="_currentKey"/> still carries its private key and is merged into the result while
+    /// it is unexpired, but that is the issuing key and has to stay resident anyway.
+    /// </para>
+    /// <para>
+    /// Expiry is enforced at read time: an entry whose <c>ExpiresAt</c> has passed is dropped even
+    /// when the snapshot has not been refreshed since, so a key that expires between refreshes is
+    /// never published by JWKS or accepted by JWT validation/UserInfo.
     /// </para>
     /// </summary>
     public IReadOnlyList<SecurityKey> GetValidationKeys()
     {
         lock (_keyLock)
         {
-            if (_currentKey is null)
-            {
-                return _validationKeys.Select(entry => (SecurityKey)entry.Key).ToList();
-            }
-
-            // The normal path: a successfully refreshed snapshot always contains the current key,
-            // so it is returned as is, with no extra allocation.
+            var now = _timeProvider.GetUtcNow();
+            var keys = new List<SecurityKey>(_validationKeys.Count + 1);
+            var currentIncluded = false;
             foreach (var entry in _validationKeys)
             {
-                if (entry.Key.KeyId == _currentKey.KeyId)
+                if (entry.ExpiresAt <= now)
                 {
-                    return _validationKeys.Select(item => (SecurityKey)item.Key).ToList();
+                    continue;
+                }
+
+                keys.Add(entry.Key);
+                if (_currentKey is not null && entry.Key.KeyId == _currentKey.KeyId)
+                {
+                    currentIncluded = true;
                 }
             }
 
-            // The current signing key must be in the validation set at all times. The snapshot is
-            // only refreshed at initialization and at rotation, and RotateKeyAsync calls
-            // SetCurrentKey before refreshing it: if that refresh throws, _currentKey is already the
-            // new key while the snapshot is still the old one. That snapshot is not empty, so the
-            // empty-snapshot fallback does not help, and the service would reject every token it
-            // has just issued until the next rotation (15 days) or a restart — with the exception
-            // swallowed into a single CleanupWorker log line and every health check still green.
-            var withCurrentKey = new List<SecurityKey>(_validationKeys.Count + 1);
-            foreach (var entry in _validationKeys)
+            // The current signing key must be in the validation set while it is unexpired. The
+            // snapshot is only refreshed at initialization, at rotation, or when a read detects
+            // staleness, and RotateKeyAsync calls SetCurrentKey before refreshing it: if that
+            // refresh throws, _currentKey is already the new key while the snapshot is still the
+            // old one. That snapshot is not empty, so the empty-snapshot fallback does not help,
+            // and the service would reject every token it has just issued until the next rotation
+            // (15 days) or a restart — with the exception swallowed into a single CleanupWorker log
+            // line and every health check still green.
+            if (_currentKey is not null && !currentIncluded && _currentKeyExpiresAt > now)
             {
-                withCurrentKey.Add(entry.Key);
+                keys.Add(_currentKey);
             }
 
-            withCurrentKey.Add(_currentKey);
-            return withCurrentKey;
+            return keys;
         }
     }
 
@@ -261,7 +269,8 @@ public class KeyManager : IKeyManager
     {
         lock (_keyLock)
         {
-            var cutoff = _timeProvider.GetUtcNow().AddHours(-IdentityConstants.LogoutHintRetiredKeyHours);
+            var now = _timeProvider.GetUtcNow();
+            var cutoff = now.AddHours(-IdentityConstants.LogoutHintRetiredKeyHours);
             var keys = new List<RsaSecurityKey>(_logoutHintKeys.Count + 1);
             var currentIncluded = false;
             foreach (var entry in _logoutHintKeys)
@@ -278,7 +287,9 @@ public class KeyManager : IKeyManager
                 }
             }
 
-            if (_currentKey is not null && !currentIncluded)
+            // The fallback admits the current signing key only while it is unexpired; the
+            // snapshot itself already carries retired keys within the IN-31 window.
+            if (_currentKey is not null && !currentIncluded && _currentKeyExpiresAt > now)
             {
                 keys.Add(_currentKey);
             }
@@ -302,18 +313,15 @@ public class KeyManager : IKeyManager
         var publicOnlyKeys = ToPublicOnlyEntries(LoadKeysWithExpiry(validEntities), out var validKeyIds);
 
         // The logout-hint snapshot additionally carries keys that expired within the IN-31 window.
-        // Entries already in the valid snapshot are reused; only the additional retired keys are
-        // decrypted (still through the same admission test).
+        // Entries already in the valid snapshot are reused; filter the entities before decrypting
+        // so only the additional retired keys are decrypted (still through the same admission test).
         var logoutHintKeys = new List<KeySnapshotEntry>(publicOnlyKeys);
         var cutoff = _timeProvider.GetUtcNow().AddHours(-IdentityConstants.LogoutHintRetiredKeyHours);
-        foreach (var (key, expiresAt) in LoadKeysWithExpiry(hintEntities))
+        var additionalHintEntities = hintEntities
+            .Where(entity => entity.ExpiresAt > cutoff && !validKeyIds.Contains(entity.KeyId))
+            .ToList();
+        foreach (var (key, expiresAt) in LoadKeysWithExpiry(additionalHintEntities))
         {
-            if (validKeyIds.Contains(key.KeyId) || expiresAt <= cutoff)
-            {
-                key.Rsa?.Dispose();
-                continue;
-            }
-
             var publicKey = ToPublicOnlyKey(key);
             key.Rsa?.Dispose();
             logoutHintKeys.Add(new KeySnapshotEntry(publicKey, expiresAt));
@@ -421,13 +429,42 @@ public class KeyManager : IKeyManager
         {
             var activeKey = await probe.ServiceProvider.GetRequiredService<ISecurityKeyRepository>()
                 .GetActiveKeyAsync(cancellationToken);
-            if (activeKey is null || string.Equals(GetCurrentKey().KeyId, activeKey.KeyId, StringComparison.Ordinal))
+            if (activeKey is not null
+                && string.Equals(GetCurrentKey().KeyId, activeKey.KeyId, StringComparison.Ordinal)
+                && !HasExpiredSnapshotEntries())
             {
                 return;
             }
         }
 
         await RefreshKeysCoreAsync(force: true, throttle: false, cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the validation snapshot still contains an entry that has reached its
+    /// <c>ExpiresAt</c>. The logout-hint snapshot deliberately carries retired keys within its
+    /// window, so it is not included in this staleness check.
+    /// </summary>
+    private bool HasExpiredSnapshotEntries()
+    {
+        var now = _timeProvider.GetUtcNow();
+        lock (_keyLock)
+        {
+            if (_currentKey is not null && _currentKeyExpiresAt <= now)
+            {
+                return true;
+            }
+
+            foreach (var entry in _validationKeys)
+            {
+                if (entry.ExpiresAt <= now)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -480,7 +517,7 @@ public class KeyManager : IKeyManager
             if (activeKey is not null &&
                 !string.Equals(GetCurrentKey().KeyId, activeKey.KeyId, StringComparison.Ordinal))
             {
-                SetCurrentKey(LoadKeyFromEntity(activeKey));
+                SetCurrentKey(LoadKeyFromEntity(activeKey), activeKey.ExpiresAt);
                 _logger.LogInformation(
                     "Adopted signing key {KeyId} created by another service instance",
                     activeKey.KeyId);
@@ -595,11 +632,12 @@ public class KeyManager : IKeyManager
             // insert of the new key below, so there is never a moment with zero active keys.
             var deactivatedCount = await keyRepo.DeactivateAllActiveAsync(cancellationToken);
 
-            SetCurrentKey(await GenerateAndSaveKeyAsync(
+            var (rotatedKey, rotatedExpiresAt) = await GenerateAndSaveKeyAsync(
                 keyRepo,
                 unitOfWork,
                 KeyGenerationReason.Rotation,
-                cancellationToken));
+                cancellationToken);
+            SetCurrentKey(rotatedKey, rotatedExpiresAt);
 
             // The deactivation only reaches the database in that SaveChanges above, so this log
             // line has to wait until the commit has succeeded: a failed commit must not leave behind
@@ -617,7 +655,7 @@ public class KeyManager : IKeyManager
         }
     }
 
-    private async Task<RsaSecurityKey> LoadOrCreateKeyAsync(
+    private async Task<(RsaSecurityKey Key, DateTimeOffset ExpiresAt)> LoadOrCreateKeyAsync(
         CancellationToken cancellationToken = default)
     {
         using var scope = _scopeFactory.CreateScope();
@@ -637,7 +675,7 @@ public class KeyManager : IKeyManager
         try
         {
             _logger.LogInformation("Loaded RSA key from database, KeyId: {KeyId}", keyEntity.KeyId);
-            return LoadKeyFromEntity(keyEntity);
+            return (LoadKeyFromEntity(keyEntity), keyEntity.ExpiresAt);
         }
         catch (CryptographicException ex)
         {
@@ -653,7 +691,7 @@ public class KeyManager : IKeyManager
         }
     }
 
-    private async Task<RsaSecurityKey> GenerateAndSaveKeyAsync(
+    private async Task<(RsaSecurityKey Key, DateTimeOffset ExpiresAt)> GenerateAndSaveKeyAsync(
         ISecurityKeyRepository keyRepo,
         IUnitOfWork unitOfWork,
         KeyGenerationReason reason,
@@ -686,7 +724,7 @@ public class KeyManager : IKeyManager
 
         var newRsa = RSA.Create();
         newRsa.ImportParameters(parameters);
-        return new RsaSecurityKey(newRsa) { KeyId = keyEntity.KeyId };
+        return (new RsaSecurityKey(newRsa) { KeyId = keyEntity.KeyId }, keyEntity.ExpiresAt);
     }
 
     private RsaSecurityKey LoadKeyFromEntity(SecurityKeyEntity entity)

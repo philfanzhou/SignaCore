@@ -24,7 +24,16 @@ rate limiters treat them identically; the alias must never diverge into a second
 ## Key ring refresh and publication
 
 - The process keeps an in-memory snapshot of the public keys used for token validation and for
-  JWKS. No private key is decrypted to serve JWKS, UserInfo or logout-hint validation.
+  JWKS. Serving JWKS, UserInfo and logout-hint validation from the snapshot decrypts no private
+  key. A reconcile does decrypt candidate keys from the database, because successful decryption is
+  the admission test for "this instance still holds the private key"; it runs at initialization,
+  at rotation, on a stale snapshot, or when an unknown `kid` triggers the throttled forced refresh.
+- Expiry is enforced when the snapshot is read: an entry whose `ExpiresAt` has passed is not
+  published by JWKS and not accepted by token or UserInfo validation even before the snapshot is
+  refreshed, and an expired current key is not added to the logout-hint validation set.
+- The logout preparation and standard logout flows read the logout-hint snapshot directly and do
+  not reconcile per request. An unknown `id_token_hint` `kid` triggers the same throttled forced
+  refresh described below.
 - Signing calls `IKeyManager.EnsureSigningKeyAsync`, which reconciles with the database only when
   the snapshot is older than `IdentityConstants.KeyRefreshTtlSeconds` (60 s). An explicit
   `RefreshKeysAsync` always reconciles, so a caller that must adopt another instance's rotation
@@ -33,9 +42,11 @@ rate limiters treat them identically; the alias must never diverge into a second
   reconcile per `IdentityConstants.KeyForcedRefreshMinIntervalSeconds` (3 s); a token signed with a
   genuinely new key can be rejected by the not-yet-refreshed instance for up to that interval.
 - The JWKS response calls `SyncActiveKeyAsync` first, so a key rotated by another instance is
-  published at once while an unchanged ring costs one active-key lookup. The response carries a
-  strong `ETag` and `Cache-Control: public, max-age=60`, answers a matching `If-None-Match` with
-  `304`, and the JWKS rate limit is partitioned per client IP (60 requests per minute each).
+  published at once while an unchanged ring costs one active-key lookup. It also reconciles when
+  the active-key probe returns null or the validation snapshot contains an expired entry, so a
+  stale snapshot is replaced by the database state. The response carries a strong `ETag` and
+  `Cache-Control: public, max-age=60`, answers a matching `If-None-Match` with `304`, and the JWKS
+  rate limit is partitioned per client IP (60 requests per minute each).
 
 ## Persistence
 

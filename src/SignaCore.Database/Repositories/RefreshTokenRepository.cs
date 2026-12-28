@@ -438,7 +438,9 @@ public class RefreshTokenRepository : IRefreshTokenRepository
                 // a retained code keeps its replay evidence resolvable (SC-18), and the code cleanup
                 // segment runs before this one in the same cleanup round. The candidate set is
                 // bounded before materializing ids: only expired rows can name a removable family
-                // and at most one cleanup batch of family ids is read per statement.
+                // and at most one cleanup batch of family ids (not rows) is read per statement,
+                // so a batch can delete more than CleanupBatchSize rows when families have
+                // multiple members.
                 var familyIds = await _dbContext.RefreshTokens
                     .Where(token => token.IdentitySessionId != null && token.ExpiresAt <= now)
                     .GroupBy(token => token.FamilyId)

@@ -1,10 +1,17 @@
 namespace SignaCore.Domain.Services;
 
 /// <summary>
-/// Bounds the number of BCrypt verifications and hashes that run at the same time. Callers wait
-/// asynchronously for a permit, so a login burst queues instead of saturating every thread-pool
-/// thread with CPU-bound work. The permit-holding work still runs synchronously on the caller's
-/// continuation thread; only the concurrency is capped.
+/// Bounds concurrent BCrypt work routed through this gate. Callers wait asynchronously for a
+/// permit, so a burst on a gated path queues instead of saturating every thread-pool thread with
+/// CPU-bound work. The permit-holding work still runs synchronously on the caller's continuation
+/// thread; only the concurrency is capped.
+/// <para>
+/// Coverage is limited to the paths that inject and call the shared gate: password-grant
+/// validation including its decoy verification, and gateway application-secret verification.
+/// BCrypt calls elsewhere — for example password changes in <c>ProfileController</c>, callback
+/// registration verification in <c>CallbackRegistrationController</c>, and password hashing in
+/// admin or bootstrap flows — do not go through this gate.
+/// </para>
 /// </summary>
 public sealed class BcryptWorkGate : IDisposable
 {
