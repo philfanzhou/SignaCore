@@ -2,7 +2,10 @@
 // Discover the integration test classes once, balance them across independent processes, and run
 // each shard with `dotnet test --no-build`. Process isolation preserves the process-wide SQLite
 // pool-clearing contract (issue #293): classes in the sqlite-process-state collection still run
-// sequentially inside one process, while different shards never share a connection pool.
+// sequentially inside one process, while different shards never share a connection pool. Classes
+// are balanced by recorded duration weights (integration-test-weights.json) because the suite
+// runs mostly inside one xunit collection; a class-count split lets one long class set the wall
+// time of its shard. Classes missing from the weights file fall back to a per-test estimate.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,7 +13,10 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 const USAGE = 'usage: run_integration_shards.mjs --project <csproj> --shards <count> '
-  + '[--shard <index>] --results-directory <dir> --coverage-settings <file>';
+  + '[--shard <index>] --results-directory <dir> --coverage-settings <file> [--weights <file>]';
+
+const DEFAULT_WEIGHTS = fileURLToPath(new URL('./integration-test-weights.json', import.meta.url));
+const FALLBACK_WEIGHT_PER_TEST = 500;
 
 export function parseDiscoveredTests(output) {
   const tests = [];
@@ -38,7 +44,32 @@ export function classOfTestName(testName) {
   return beforeArguments.slice(0, separator);
 }
 
-export function assignShards(tests, shardCount) {
+export function validateWeights(weights, source = 'weights') {
+  if (!weights || typeof weights !== 'object' || Array.isArray(weights)
+      || !weights.classes || typeof weights.classes !== 'object' || Array.isArray(weights.classes)) {
+    throw new Error(`Invalid weights file: ${source}.`);
+  }
+  for (const [className, value] of Object.entries(weights.classes)) {
+    if (typeof className !== 'string' || className.length === 0
+        || typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      throw new Error(`Invalid class weight in ${source}.`);
+    }
+  }
+  return weights.classes;
+}
+
+export function loadWeights(file) {
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    throw new Error(`Could not read or parse weights file: ${file}.`);
+  }
+  validateWeights(parsed, file);
+  return parsed;
+}
+
+export function assignShards(tests, shardCount, weights = null) {
   if (!Number.isInteger(shardCount) || shardCount < 1) {
     throw new Error('Shard count must be a positive integer.');
   }
@@ -51,18 +82,35 @@ export function assignShards(tests, shardCount) {
     throw new Error('Shard count exceeds the number of discovered test classes.');
   }
 
-  const ordered = [...counts.entries()].sort((left, right) =>
-    right[1] - left[1] || (left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0));
-  const shards = Array.from({ length: shardCount }, () => ({ classes: [], testCount: 0 }));
-  for (const [className, count] of ordered) {
+  const table = weights === null || weights === undefined
+    ? null
+    : validateWeights(weights, 'shard weights');
+  const ordered = [...counts.entries()].map(([className, testCount]) => ({
+    className,
+    testCount,
+    weight: table === null
+      ? testCount
+      : (Object.hasOwn(table, className)
+        ? table[className]
+        : testCount * FALLBACK_WEIGHT_PER_TEST),
+  })).sort((left, right) =>
+    right.weight - left.weight
+    || (left.className < right.className ? -1 : left.className > right.className ? 1 : 0));
+  const shards = Array.from({ length: shardCount }, () => ({
+    classes: [],
+    testCount: 0,
+    weight: 0,
+  }));
+  for (const unit of ordered) {
     let target = 0;
     for (let index = 1; index < shardCount; index += 1) {
-      if (shards[index].testCount < shards[target].testCount) {
+      if (shards[index].weight < shards[target].weight) {
         target = index;
       }
     }
-    shards[target].classes.push(className);
-    shards[target].testCount += count;
+    shards[target].classes.push(unit.className);
+    shards[target].testCount += unit.testCount;
+    shards[target].weight += unit.weight;
   }
   for (const shard of shards) {
     shard.classes.sort();
@@ -83,10 +131,11 @@ export function selectShards(shards, shardIndex) {
 function parseArguments(argv) {
   const options = {
     project: null,
-    shards: 4,
+    shards: 6,
     shard: null,
     resultsDirectory: 'reports',
     coverageSettings: 'tests/coverage.settings.xml',
+    weights: null,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
@@ -105,6 +154,9 @@ function parseArguments(argv) {
       index += 1;
     } else if (argument === '--coverage-settings' && value !== undefined) {
       options.coverageSettings = value;
+      index += 1;
+    } else if (argument === '--weights' && value !== undefined) {
+      options.weights = value;
       index += 1;
     } else {
       throw new Error(USAGE);
@@ -160,7 +212,7 @@ function shardArguments(options, shard, shardDirectory) {
 }
 
 function runShard(index, shard, args) {
-  console.log(`Starting integration shard ${index}: ${shard.classes.length} classes, ${shard.testCount} tests.`);
+  console.log(`Starting integration shard ${index}: ${shard.classes.length} classes, ${shard.testCount} tests, ${(shard.weight / 1000).toFixed(1)}s weighted estimate.`);
   return new Promise((resolve) => {
     const child = spawn('dotnet', args, { stdio: 'inherit' });
     child.on('error', () => resolve({ index, code: 1 }));
@@ -175,7 +227,8 @@ async function main(argv) {
   try {
     const options = parseArguments(argv);
     const tests = discoverTests(options.project);
-    const shards = selectShards(assignShards(tests, options.shards), options.shard);
+    const weights = loadWeights(options.weights ?? DEFAULT_WEIGHTS);
+    const shards = selectShards(assignShards(tests, options.shards, weights), options.shard);
     const reportsRoot = path.resolve(options.resultsDirectory);
     fs.mkdirSync(reportsRoot, { recursive: true });
 

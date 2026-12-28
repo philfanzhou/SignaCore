@@ -134,7 +134,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -158,7 +158,7 @@ jobs:
 
       - name: Run integration shard ${{ matrix.shard }}
         run: |
-          node .github/scripts/run_integration_shards.mjs --project tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj --shards 4 --shard ${{ matrix.shard }} --results-directory reports --coverage-settings tests/coverage.settings.xml
+          node .github/scripts/run_integration_shards.mjs --project tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj --shards 6 --shard ${{ matrix.shard }} --weights .github/scripts/integration-test-weights.json --results-directory reports --coverage-settings tests/coverage.settings.xml
 
       - name: Upload integration shard results
         if: always()
@@ -668,7 +668,7 @@ jobs:
       - name: Verify integration shard results
         if: ${{ !cancelled() }}
         run: |
-          node .github/scripts/verify_integration_shards.mjs reports --shards 4 --expected-total 1572 --expected-executed 1332 --expected-skipped 240
+          node .github/scripts/verify_integration_shards.mjs reports --shards 6 --expected-total 1572 --expected-executed 1332 --expected-skipped 240
 
       - name: Enforce required job results
         if: ${{ always() }}

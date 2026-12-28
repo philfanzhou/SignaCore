@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   assignShards,
   classOfTestName,
+  loadWeights,
   parseDiscoveredTests,
   selectShards,
 } from './run_integration_shards.mjs';
@@ -93,6 +94,45 @@ test('shard assignment is deterministic, complete and count-balanced', () => {
   assert.equal(Math.max(...first.map((shard) => shard.testCount))
     - Math.min(...first.map((shard) => shard.testCount)) <= 1, true);
   assert.throws(() => assignShards(['Ns.Only.One'], 2));
+});
+
+test('weighted assignment balances recorded class durations', () => {
+  const tests = [
+    ...Array.from({ length: 6 }, (_, index) => `Ns.Alpha.Test${index}`),
+    ...Array.from({ length: 10 }, (_, index) => `Ns.Beta.Test${index}`),
+    ...Array.from({ length: 10 }, (_, index) => `Ns.Gamma.Test${index}`),
+    ...Array.from({ length: 10 }, (_, index) => `Ns.Delta.Test${index}`),
+  ];
+  const weights = {
+    classes: { 'Ns.Alpha': 4000, 'Ns.Beta': 1000, 'Ns.Gamma': 1000, 'Ns.Delta': 1000 },
+  };
+  const first = assignShards(tests, 2, weights);
+  const second = assignShards(tests, 2, weights);
+  assert.deepEqual(first, second);
+  assert.deepEqual(first.map((shard) => shard.classes.length).sort(), [1, 3]);
+  assert.deepEqual(first.map((shard) => shard.weight).sort((a, b) => a - b), [3000, 4000]);
+  assert.equal(first.reduce((sum, shard) => sum + shard.testCount, 0), tests.length);
+  assert.equal(new Set(first.flatMap((shard) => shard.classes)).size, 4);
+
+  const fallback = assignShards(tests, 2, {
+    classes: { 'Ns.Alpha': 1000, 'Ns.Beta': 1000, 'Ns.Gamma': 1000 },
+  });
+  assert.equal(fallback.reduce((sum, shard) => sum + shard.weight, 0), 8000);
+  assert.throws(() => assignShards(tests, 2, { classes: { 'Ns.Alpha': -1 } }));
+  assert.throws(() => assignShards(tests, 2, { wrong: {} }));
+});
+
+test('checked-in integration weights parse as non-negative class durations', () => {
+  const weights = loadWeights(
+    fileURLToPath(new URL('./integration-test-weights.json', import.meta.url)));
+  const entries = Object.entries(weights.classes);
+  assert.equal(entries.length > 100, true);
+  for (const [className, value] of entries) {
+    assert.match(className, /^SignaCore\./);
+    assert.equal(Number.isInteger(value), true);
+    assert.equal(value >= 0, true);
+  }
+  assert.equal(assignShards(['Ns.A.One', 'Ns.B.Two'], 2, weights).length, 2);
 });
 
 test('single shard selection runs only the requested shard', () => {
