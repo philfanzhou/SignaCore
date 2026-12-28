@@ -125,13 +125,14 @@ test('weighted assignment balances recorded class durations', () => {
 test('checked-in integration weights parse as non-negative class durations', () => {
   const weights = loadWeights(
     fileURLToPath(new URL('./integration-test-weights.json', import.meta.url)));
-  const entries = Object.entries(weights);
+  const entries = Object.entries(weights.classes);
   assert.equal(entries.length > 100, true);
   for (const [className, value] of entries) {
     assert.match(className, /^SignaCore\./);
     assert.equal(Number.isInteger(value), true);
     assert.equal(value >= 0, true);
   }
+  assert.equal(assignShards(['Ns.A.One', 'Ns.B.Two'], 2, weights).length, 2);
 });
 
 test('single shard selection runs only the requested shard', () => {

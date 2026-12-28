@@ -65,7 +65,8 @@ export function loadWeights(file) {
   } catch {
     throw new Error(`Could not read or parse weights file: ${file}.`);
   }
-  return validateWeights(parsed, file);
+  validateWeights(parsed, file);
+  return parsed;
 }
 
 export function assignShards(tests, shardCount, weights = null) {
