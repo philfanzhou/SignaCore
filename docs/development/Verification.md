@@ -25,10 +25,15 @@ dotnet test tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj -
 ```
 
 In CI, the `integration_tests` matrix restores and builds the integration test project in each of
-four concurrent jobs, then runs one `dotnet test --no-build` shard per job. Each shard is filtered
-to a balanced subset of test classes and writes its own TRX and Cobertura report under
-`reports/integration-shard-N/`. Separate processes isolate the process-wide SQLite pool clear
-without changing the test collection, assertions or semantics. The Node standard-library runner
+six concurrent jobs, then runs one `dotnet test --no-build` shard per job. Each shard is filtered
+to a subset of test classes balanced by the recorded per-class durations in
+[`integration-test-weights.json`](../../.github/scripts/integration-test-weights.json) and writes
+its own TRX and Cobertura report under `reports/integration-shard-N/`. The weights keep long
+classes such as `OidcMultiInstanceAcceptanceTests` from concentrating wall time in one shard;
+classes without a recorded weight fall back to a fixed per-test estimate. Refresh the weights from
+a passing main CI run when test classes are added, removed or materially changed. Separate
+processes isolate the process-wide SQLite pool clear without changing the test collection,
+assertions or semantics. The Node standard-library runner
 [`run_integration_shards.mjs`](../../.github/scripts/run_integration_shards.mjs) discovers the test
 classes from the built test project and runs either all shards or the single `--shard N` requested
 by the matrix job; the `build-test` aggregation job downloads the shard artifacts and
