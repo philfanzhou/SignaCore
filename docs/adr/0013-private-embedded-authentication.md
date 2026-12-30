@@ -1,6 +1,6 @@
 # 0013. Private first-party authentication
 
-Accepted for the migration release. This supplements [0010](0010-standards-conformant-oidc-and-generic-client-integration.md) and [0011](0011-offline-refresh-families-outlive-session-expiry.md).
+Accepted. This supplements [0010](0010-standards-conformant-oidc-and-generic-client-integration.md) and [0011](0011-offline-refresh-families-outlive-session-expiry.md).
 
 ## Decision and trust boundary
 
@@ -14,7 +14,7 @@ Deny the entire internal path on every public listener before deployment. Allow 
 2. Use an active Confidential registration with a secret, PerApplication audience and approved scopes. Enable interactive refresh and offline_access together if needed. Authorization code registration is independent.
 3. Use an administrator session to PUT `/api/admin/apps/{appId}/embedded` with enabled, password and sms booleans, a short reason and the current version (null initially). GET the same resource for the policy. A new approval rotates the version. SMS also requires application admission and a configured provider. A stale version is rejected.
 4. Only when needed, PUT a JSON boolean to `/api/admin/apps/{target}/embedded-trusts/{source}` to grant or remove a single directed handoff edge. Delegation and browser trust confer no such rights.
-5. Enable `embedded.enabled` in shared settings and apply the running configuration through the normal restart process. The default is false. Use dedicated registrations during migration. Approved registrations reject direct credential grants, legacy refresh, old SMS delivery and browser bootstrap.
+5. Enable `embedded.enabled` in shared settings and apply the running configuration through the normal restart process. The default is false. Use dedicated registrations during migration. All registrations reject direct credential grants, legacy refresh, old SMS delivery and browser bootstrap.
 
 ## HTTP contract
 
@@ -40,4 +40,18 @@ One row transitions from challenge to exclusive grant. It stores digests for bea
 
 ## Rollout and rollback
 
-Keep the feature disabled while staging clients. Stop new interactions with the global setting, keep close reachable, drain and revoke grants, then roll back the application image if necessary. Leave the additive tables in place. Removing approval blocks subsequent embedded use and may re-enable old paths during the migration window. Do not reuse a retired client's credentials. Legacy endpoint removal requires an inventory of remaining clients, replacement of browser bootstrap and cross-client refresh, and evidence that outstanding legacy grants have drained. Never drop active authorization state during rollback.
+This release retires direct grants for all clients. No flag restores them. Inventory consumers
+before upgrading. Migrate browser clients to hosted Authorization Code with PKCE, and eligible
+backends to the private flow. Replace cross-client refresh with explicitly authorized handoff.
+There is no direct LDAP or WeChat grant replacement. Delay cutover for clients still using them.
+
+* Verify that no consumer calls `/api/auth/token`, `/api/auth/revoke`, `/api/auth/sms-code`
+  or `/oauth2/session/bootstrap` (including its logout action).
+* Wait for outstanding noninteractive refresh grants and bootstrapped sessions to drain or
+  obtain explicit authorization to revoke them. A historical refresh returns `invalid_grant`.
+  Already issued access tokens retain their ordinary lifetime. Keep issuer and signing keys stable.
+* Back up configuration and the database. Upgrade the whole issuer pool together. Verify
+  Discovery, code redemption, embedded sign-in, rotation, replay rejection and logout.
+* To roll back, isolate traffic, restore the preceding image and verify approvals before reopening.
+  A rollback can restore retired routes. Preserve schema and revocation state. Never restore stale
+  grants from backup as part of a routine rollback.

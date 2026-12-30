@@ -435,14 +435,11 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IIdentityValidator, PasswordValidator>();
         services.AddScoped<IIdentityValidator, SmsValidator>();
         services.AddScoped<IIdentityValidator, WechatValidator>();
-        services.AddScoped<IIdentityValidator, RefreshTokenValidator>();
         services.AddScoped<IIdentityValidator, LdapValidator>();
 
         // ---- Validator Factory (auto-builds dictionary from injected validators) ----
         services.AddScoped<ValidatorFactory>();
 
-        // ---- Token issuance pipeline shared by /api/auth/token and /oauth2/token ----
-        services.AddScoped<TokenIssuance>();
         services.AddScoped<AccessTokenDelegation>();
 
         // ---- Internal authorization_code redemption (AC-06), outside the validator factory ----
@@ -642,7 +639,6 @@ public static class ServiceCollectionExtensions
                 };
             });
         services.AddSingleton<IAuthorizationHandler, IdentitySessionHandler>();
-        services.AddScoped<BrowserSessionBootstrap>();
         services.AddScoped<IIdentitySessionCookieReader, IdentitySessionCookieReader>();
         services.AddAuthorizationBuilder()
             .AddPolicy(GatewayAppAuthenticationDefaults.Policy, policy =>

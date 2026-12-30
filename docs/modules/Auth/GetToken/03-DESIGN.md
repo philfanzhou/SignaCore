@@ -1,5 +1,7 @@
 # Token Issuance: Design
 
+> Historical design. [ADR 0013](../../../adr/0013-private-embedded-authentication.md) supersedes direct grants, browser bootstrap and cross-client refresh.
+
 ## Components
 
 TokenController, ValidatorFactory, validators, ClaimsResolver, TokenService, and RefreshTokenService.

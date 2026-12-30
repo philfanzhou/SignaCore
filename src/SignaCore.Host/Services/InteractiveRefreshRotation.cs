@@ -16,11 +16,8 @@ using SignaCore.Domain.Validators;
 namespace SignaCore.Host.Services;
 
 /// <summary>
-/// The routing result of <see cref="InteractiveRefreshRotation.RotateAsync"/>: the
-/// interactive branch either handled the request completely — an interactive rotation outcome or
-/// a fail-closed corrupt/invalid answer — or reported <see cref="Handled"/>=false because the
-/// presented credential is a legacy shape (or no digest row at all), leaving the legacy
-/// <c>refresh_token</c> grant to answer with its unchanged wire behavior (<c>EV-33</c>).
+/// Missing and historical rows have no interactive outcome. The controller returns invalid_grant
+/// without running a second grant handler or modifying historical state.
 /// </summary>
 public sealed class InteractiveRefreshDispatch
 {
@@ -241,9 +238,7 @@ public sealed class InteractiveRefreshRotation(
         string? correlationId,
         CancellationToken cancellationToken)
     {
-        // IN-26: exactly one refresh_token value of the bounded ASCII shape. The malformed-input
-        // contract is branch-wide per the canonical model; every valid-shape legacy presentation
-        // still falls through to the legacy grant unchanged.
+        // IN-26: exactly one refresh_token value of the bounded ASCII shape. All clients use the same form bounds.
         if (!TokenRequestForm.TryReadSingleValue(form, "refresh_token", out var refreshToken)
             || !IsRefreshTokenShape(refreshToken))
         {
@@ -257,8 +252,7 @@ public sealed class InteractiveRefreshRotation(
         // One captured instant for every comparison and write of this rotation (PS-22).
         var now = DateTimeOffset.UtcNow;
 
-        // The digest lookup identifies the member without granting authority; a missing row is
-        // the legacy grant's business (SC-18: no invented state).
+        // A digest lookup alone never authorizes rotation.
         var member = await refreshTokens.GetByTokenValueAsync(refreshToken, cancellationToken);
         if (member is null)
         {

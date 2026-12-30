@@ -720,8 +720,7 @@ app.Use(async (context, next) =>
 IResult BuildDiscoveryDocument(HttpContext httpContext, IConfiguration configuration) =>
     Results.Ok(DiscoveryDocument.Create(
             app.Services.GetRequiredService<JwtOptions>().Issuer,
-            PublicOrigin.Resolve(httpContext.Request, configuration),
-            httpContext.RequestServices.GetRequiredService<ValidatorFactory>().GetSupportedGrantTypes())
+            PublicOrigin.Resolve(httpContext.Request, configuration))
         .ToMetadata());
 
 app.MapGet(WellKnownEndpoints.OpenidConfiguration, BuildDiscoveryDocument);

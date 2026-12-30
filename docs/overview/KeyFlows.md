@@ -3,16 +3,16 @@
 ## Token issuance
 
 ```text
-Client -> /api/auth/token -> application authentication -> grant validator
-       -> account and policy checks -> callback claims -> RS256 JWT
-       -> rotating refresh token -> audit record -> response
+[Hosted login + S256 PKCE] -> /oauth2/token -> authorization code redemption
+[Approved backend] -> private challenge -> single-use embedded code redemption
+Both -> account and application checks -> signed tokens and session-bound refresh
 ```
 
 ## Refresh rotation
 
 A valid, unrevoked, unexpired refresh token must match the requesting application. A successful exchange revokes the old token and creates a replacement. Reuse, expiry, revocation, and application mismatch fail without revealing extra account information.
 
-An application mismatch is admitted only when an administrator has recorded a directed exchange trust between the two applications. That path mints a token instead of rotating, so the source application's session is unaffected, and the minted token can be exchanged onward only after the next directed trust and current admission checks. See [ADR 0003](../adr/0003-cross-application-refresh-grant.md).
+Refresh tokens never cross application boundaries. An approved embedded backend can request an independent target grant through a directed handoff. See [ADR 0013](../adr/0013-private-embedded-authentication.md).
 
 ## Signing-key rotation
 

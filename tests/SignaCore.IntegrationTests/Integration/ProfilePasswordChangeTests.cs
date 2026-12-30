@@ -277,10 +277,7 @@ public sealed class ProfilePasswordChangeTests : IClassFixture<IdentityServerFix
             }));
         });
 
-        var tokenClient = factory.CreateClient();
-        tokenClient.DefaultRequestHeaders.Add("X-Admin-AppId", IdentityServerFixture.GatewayAppId);
-        tokenClient.DefaultRequestHeaders.Add("X-Admin-AppSecret", IdentityServerFixture.GatewayAppSecret);
-        var token = await GetTokenFromClientAsync(tokenClient, seed.Username, OldPassword);
+        var token = await _fixture.HostedTokenAsync(seed.Username, OldPassword);
 
         using var http = factory.CreateClient();
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -413,43 +410,11 @@ public sealed class ProfilePasswordChangeTests : IClassFixture<IdentityServerFix
         return new Seed(accountId, credentialId, username, sessionId, familyRootId, legacyTokenId);
     }
 
-    private async Task<string> GetUserTokenAsync(string username, string password)
-    {
-        using var gateway = _fixture.CreateGatewayHttpClient();
-        return await GetTokenFromClientAsync(gateway, username, password);
-    }
+    private Task<string> GetUserTokenAsync(string username, string password) =>
+        _fixture.HostedTokenAsync(username, password);
 
-    /// <summary>Asserts the login outcome without a reusable token: success issues a token,
-    /// failure returns the historical <c>success:false</c> body.</summary>
-    private async Task<bool> LoginSucceedsAsync(string username, string password)
-    {
-        using var gateway = _fixture.CreateGatewayHttpClient();
-        using var response = await gateway.PostAsJsonAsync(
-            "/api/auth/token",
-            new { grantType = IdentityConstants.GrantTypePassword, username, password },
-            TestContext.Current.CancellationToken);
-        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        using var document = JsonDocument.Parse(body);
-        return document.RootElement.TryGetProperty("success", out var success) && success.GetBoolean();
-    }
-
-    private static async Task<string> GetTokenFromClientAsync(
-        HttpClient gateway, string username, string password)
-    {
-        using var response = await gateway.PostAsJsonAsync(
-            "/api/auth/token",
-            new { grantType = IdentityConstants.GrantTypePassword, username, password },
-            TestContext.Current.CancellationToken);
-        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        using var document = JsonDocument.Parse(body);
-        if (!document.RootElement.TryGetProperty("success", out var success) || !success.GetBoolean())
-        {
-            throw new InvalidOperationException(
-                $"The password grant did not issue a token: HTTP {(int)response.StatusCode} {body}");
-        }
-
-        return document.RootElement.GetProperty("accessToken").GetString()!;
-    }
+    private async Task<bool> LoginSucceedsAsync(string username, string password) =>
+        await _fixture.TryHostedLoginAsync(username, password) != null;
 
     private async Task AssertDbAsync(Func<IdentityDbContext, Task> assert)
     {

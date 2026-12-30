@@ -239,7 +239,7 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
     }
 
     [Fact]
-    public async Task RefreshMatrix_LegacyRotationStillWorksAcrossHostsWithoutInteractiveMarkers()
+    public async Task RefreshMatrix_DirectGrantsAreDisabledAcrossHosts()
     {
         using var a = CreateInstance();
         using var b = CreateInstance();
@@ -250,22 +250,21 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
             (await db.AppRegistrations.SingleAsync(x => x.AppId == SuccessAppId, TestContext.Current.CancellationToken)).AllowRefreshToken = true;
             await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         }
-        using var http = RefreshClient(a, SuccessAppId);
-        using var issued = await http.PostAsync("/oauth2/token", new FormUrlEncodedContent(new Dictionary<string, string>
-        { ["grant_type"] = "password", ["username"] = LoginUser, ["password"] = LoginPassword }), TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.OK, issued.StatusCode);
-        var initial = await issued.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
-        var raw = initial.GetProperty("refresh_token").GetString()!;
-        using var rotated = await RefreshPostAsync(b, raw);
-        Assert.Equal(HttpStatusCode.OK, rotated.StatusCode);
-        var body = await rotated.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
-        Assert.False(body.TryGetProperty("id_token", out _)); Assert.False(body.TryGetProperty("scope", out _));
-        Assert.True(raw != body.GetProperty("refresh_token").GetString(), "Legacy rotation reused plaintext.");
-        using var scope_ = a.Services.CreateScope();
-        var db_ = scope_.ServiceProvider.GetRequiredService<IdentityDbContext>();
-        var rows = await db_.RefreshTokens.ToListAsync(TestContext.Current.CancellationToken);
-        Assert.All(rows, row => { Assert.Null(row.IdentitySessionId); Assert.Null(row.ParentId); Assert.Null(row.ConsumedAt); Assert.Equal(row.Id, row.FamilyId); });
-        await AssertRefreshDatabaseHasNoPlaintextAsync(new[] { raw, body.GetProperty("refresh_token").GetString()! });
+        foreach (var instance in new[] { a, b })
+        {
+            using var http = RefreshClient(instance, SuccessAppId);
+            using var issued = await http.PostAsync("/oauth2/token", new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["grant_type"] = "password", ["username"] = LoginUser, ["password"] = LoginPassword
+            }), TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.BadRequest, issued.StatusCode);
+            var body = await issued.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
+            Assert.Equal("unsupported_grant_type", body.GetProperty("error").GetString());
+            Assert.False(body.TryGetProperty("refresh_token", out _));
+        }
+        using var verification = a.Services.CreateScope();
+        var database = verification.ServiceProvider.GetRequiredService<IdentityDbContext>();
+        Assert.False(await database.RefreshTokens.AnyAsync(TestContext.Current.CancellationToken));
     }
 
     private sealed record RefreshBody(string Access, string Id, string Refresh)

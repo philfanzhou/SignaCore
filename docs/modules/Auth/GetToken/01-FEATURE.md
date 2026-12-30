@@ -1,5 +1,7 @@
 # Token Issuance
 
+> Historical design. [ADR 0013](../../../adr/0013-private-embedded-authentication.md) supersedes direct grants, browser bootstrap and cross-client refresh.
+
 ## Purpose
 
 Clients exchange password, SMS, WeChat, LDAP, or refresh-token credentials for an RS256 JWT and a rotating refresh token.

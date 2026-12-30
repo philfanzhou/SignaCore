@@ -527,17 +527,16 @@ public sealed class ServiceMantleTelemetryTests : IAsyncLifetime
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
     }
 
-    /// <summary>One gateway password-grant failure records the product login metrics.</summary>
+    /// <summary>A rejected authorization code records OIDC endpoint metrics.</summary>
     private async Task DriveProductMetricAsync(HttpClient client)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/token")
-        {
-            Content = JsonContent.Create(new { grantType = "password", username = "nobody", password = "wrong" })
-        };
-        request.Headers.Add("X-Admin-AppId", ScraperId);
-        request.Headers.Add("X-Admin-AppSecret", _scraperSecret);
-        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var response = await client.PostAsync("/oauth2/token", new FormUrlEncodedContent(
+            new Dictionary<string, string>
+            {
+                ["grant_type"] = "authorization_code", ["code"] = "unissued",
+                ["client_id"] = ScraperId, ["client_secret"] = _scraperSecret
+            }), TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     private static Task<HttpResponseMessage> ScrapeAsync(

@@ -1,5 +1,7 @@
 # Gateway Auth Capabilities: Requirements
 
+> Historical design. [ADR 0013](../../../adr/0013-private-embedded-authentication.md) supersedes direct grants, browser bootstrap and cross-client refresh.
+
 ## Overview
 
 `GET /api/gateway/auth-capabilities` returns the login methods the calling application currently

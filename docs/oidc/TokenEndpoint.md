@@ -1,5 +1,7 @@
 # Authorization Code Redemption
 
+> Historical design. [ADR 0013](../adr/0013-private-embedded-authentication.md) supersedes direct grants, browser bootstrap and cross-client refresh.
+
 **Status: target design.** Read the [directory boundary](./README.md) and the
 [canonical model](./CanonicalSemanticModel.md) first.
 

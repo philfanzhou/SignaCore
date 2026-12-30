@@ -211,22 +211,19 @@ public sealed class OAuthLoginCredentialTests : IClassFixture<IdentityServerFixt
     }
 
     [Fact]
-    public async Task RouteAndGrantFailures_AccumulateIntoTheSameCounter()
+    public async Task RetiredGrantCannotModifyHostedLockoutCounters()
     {
         await SeedUserAsync(_fixture.Services, MixedUser, MixedPassword);
 
-        // Two failures through the existing Password grant...
         for (var attempt = 0; attempt < 2; attempt++)
         {
             using var response = await PostPasswordGrantAsync(MixedUser, "Wrong-Mixed-Pw!");
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         }
 
-        var afterGrant = await GetLockedAttemptAsync(MixedUser);
-        Assert.Equal(2, afterGrant.FailedAttempts);
-        Assert.Null(afterGrant.LockoutUntil);
+        Assert.DoesNotContain(await GetLoginAttemptsAsync(_fixture.Services), attempt =>
+            attempt.UsernameNormalized == IdentityValueNormalizer.Normalize(MixedUser));
 
-        // ...plus three through this route lock the one shared counter row.
         using var client = _fixture.CreateHttpClient();
         var session = await BeginLoginAsync(_fixture.Services, client);
         for (var attempt = 0; attempt < 3; attempt++)
@@ -240,8 +237,8 @@ public sealed class OAuthLoginCredentialTests : IClassFixture<IdentityServerFixt
         }
 
         var afterRoute = await GetLockedAttemptAsync(MixedUser);
-        Assert.Equal(IdentityConstants.MaxFailedLoginAttempts, afterRoute.FailedAttempts);
-        Assert.NotNull(afterRoute.LockoutUntil);
+        Assert.Equal(3, afterRoute.FailedAttempts);
+        Assert.Null(afterRoute.LockoutUntil);
         var attempts = await GetLoginAttemptsAsync(_fixture.Services);
         Assert.Single(attempts, attempt =>
             attempt.UsernameNormalized == IdentityValueNormalizer.Normalize(MixedUser));

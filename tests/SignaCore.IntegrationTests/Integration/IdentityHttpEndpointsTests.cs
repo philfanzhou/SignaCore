@@ -181,7 +181,7 @@ public class IdentityHttpEndpointsTests : IClassFixture<IdentityServerFixture>
 
         var grantTypes = document.GetProperty("grant_types_supported")
             .EnumerateArray().Select(item => item.GetString()!).ToList();
-        Assert.Contains(IdentityConstants.GrantTypePassword, grantTypes);
+        Assert.DoesNotContain(IdentityConstants.GrantTypePassword, grantTypes);
         Assert.Contains(IdentityConstants.GrantTypeRefreshToken, grantTypes);
         Assert.Contains("authorization_code", grantTypes);
 
@@ -221,18 +221,7 @@ public class IdentityHttpEndpointsTests : IClassFixture<IdentityServerFixture>
         var document = await http.GetFromJsonAsync<JsonElement>("/.well-known/openid-configuration",
             cancellationToken: TestContext.Current.CancellationToken);
         var advertisedIssuer = document.GetProperty("issuer").GetString();
-
-        using var gateway = _fixture.CreateGatewayHttpClient();
-        var response = await gateway.PostAsJsonAsync("/api/auth/token", new
-        {
-            grantType = IdentityConstants.GrantTypePassword,
-            username = IdentityServerFixture.AdminUsername,
-            password = IdentityServerFixture.AdminPassword
-        }, cancellationToken: TestContext.Current.CancellationToken);
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: TestContext.Current.CancellationToken);
-        Assert.True(body.GetProperty("success").GetBoolean(), body.ToString());
-
-        var accessToken = body.GetProperty("accessToken").GetString()!;
+        var accessToken = await _fixture.HostedTokenAsync();
         var payload = JsonSerializer.Deserialize<JsonElement>(DecodeSegment(accessToken.Split('.')[1]));
 
         Assert.Equal(advertisedIssuer, payload.GetProperty("iss").GetString());
@@ -245,15 +234,9 @@ public class IdentityHttpEndpointsTests : IClassFixture<IdentityServerFixture>
     }
 
     /// <summary>
-    /// Pins the outward HTTP route list. The four endpoints under /api/auth used to live on a single
-    /// AuthController and were later split by responsibility into four controllers — the routes have
-    /// to be neither more nor fewer, and none may be registered twice (in ASP.NET Core a duplicate
-    /// registration only throws AmbiguousMatchException once a request actually arrives).
+    /// Each supported public endpoint is registered exactly once.
     /// </summary>
     [Theory]
-    [InlineData("POST", "api/auth/token")]
-    [InlineData("POST", "api/auth/sms-code")]
-    [InlineData("POST", "api/auth/revoke")]
     [InlineData("POST", "api/auth/callback/register")]
     [InlineData("GET", "api/gateway/users/search")]
     [InlineData("POST", "api/gateway/users/batch")]
@@ -335,54 +318,12 @@ public class IdentityHttpEndpointsTests : IClassFixture<IdentityServerFixture>
     }
 
     [Fact]
-    public async Task TokenEndpoint_WithUnsupportedGrantType_ReturnsHttp200WithFailureBody()
-    {
-        using var http = _fixture.CreateGatewayHttpClient();
-
-        var response = await http.PostAsJsonAsync("/api/auth/token", new { grantType = "no_such_grant" },
-            cancellationToken: TestContext.Current.CancellationToken);
-
-        // Returning 200 with Success=false on failure is the outward contract; see
-        // docs/modules/Auth/GetToken/06-CONVENTIONS.md
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        Assert.Contains("unsupported_grant_type", body);
-    }
-
-    [Fact]
-    public async Task SmsCodeEndpoint_WithEmptyPhone_ReturnsHttp200WithFailureBody()
-    {
-        using var http = _fixture.CreateGatewayHttpClient();
-
-        var response = await http.PostAsJsonAsync("/api/auth/sms-code", new { phone = "" }, cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        Assert.Contains("Phone number is required", body);
-    }
-
-    [Fact]
-    public async Task RevokeEndpoint_WithEmptyToken_ReturnsHttp200WithFailureBody()
-    {
-        using var http = _fixture.CreateHttpClient();
-
-        var response = await http.PostAsJsonAsync("/api/auth/revoke", new { refreshToken = "" },
-            cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        Assert.Contains("false", body, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
     public async Task GatewayFacingEndpoints_WithoutCredentials_ReturnUnauthorized()
     {
         using var http = _fixture.CreateHttpClient();
 
         var responses = new[]
         {
-            await http.PostAsJsonAsync("/api/auth/token", new { grantType = "password" }, cancellationToken: TestContext.Current.CancellationToken),
-            await http.PostAsJsonAsync("/api/auth/sms-code", new { phone = "13800138000" }, cancellationToken: TestContext.Current.CancellationToken),
             await http.PostAsJsonAsync("/api/auth/callback/register", new { callbackUrl = "http://example.com/cb", ttlSeconds = 3600 },
                 cancellationToken: TestContext.Current.CancellationToken),
             await http.GetAsync("/api/gateway/users/search", TestContext.Current.CancellationToken)
@@ -392,13 +333,13 @@ public class IdentityHttpEndpointsTests : IClassFixture<IdentityServerFixture>
     }
 
     [Fact]
-    public async Task TokenEndpoint_WithInvalidGatewayCredentials_ReturnsUnauthorized()
+    public async Task Capabilities_WithInvalidGatewayCredentials_ReturnsUnauthorized()
     {
         using var http = _fixture.CreateHttpClient();
         http.DefaultRequestHeaders.Add("X-Admin-AppId", "unknown-app");
         http.DefaultRequestHeaders.Add("X-Admin-AppSecret", "wrong-secret");
 
-        var response = await http.PostAsJsonAsync("/api/auth/token", new { grantType = "password" },
+        var response = await http.GetAsync("/api/gateway/auth-capabilities",
             cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
@@ -1001,17 +942,7 @@ public class IdentityHttpEndpointsTests : IClassFixture<IdentityServerFixture>
     [Fact]
     public async Task BootstrapSettingsApi_RefusesAnExternallyAuthenticatedCaller()
     {
-        using var gateway = _fixture.CreateGatewayHttpClient();
-        var tokenResponse = await gateway.PostAsJsonAsync("/api/auth/token", new
-        {
-            grantType = IdentityConstants.GrantTypePassword,
-            username = IdentityServerFixture.AdminUsername,
-            password = IdentityServerFixture.AdminPassword
-        }, TestContext.Current.CancellationToken);
-        var tokenBody = await tokenResponse.Content.ReadFromJsonAsync<JsonElement>(
-            cancellationToken: TestContext.Current.CancellationToken);
-        Assert.True(tokenBody.GetProperty("success").GetBoolean(), tokenBody.ToString());
-        var accessToken = tokenBody.GetProperty("accessToken").GetString()!;
+        var accessToken = await _fixture.HostedTokenAsync();
 
         using var client = _fixture.CreateHttpClient();
         using var request = new HttpRequestMessage(HttpMethod.Put, "/management/v1/bootstrap")
@@ -1188,9 +1119,8 @@ public sealed class RateLimitingHttpTests : IClassFixture<IdentityServerFixture>
         var statuses = new List<HttpStatusCode>();
         for (var attempt = 0; attempt < 101; attempt++)
         {
-            using var response = await http.PostAsJsonAsync(
-                "/api/auth/token",
-                new { GrantType = IdentityConstants.GrantTypePassword },
+            using var response = await http.GetAsync(
+                "/api/gateway/auth-capabilities",
                 TestContext.Current.CancellationToken);
             statuses.Add(response.StatusCode);
         }
@@ -1292,6 +1222,38 @@ public class IdentityServerFixture : IAsyncLifetime
             AllowAutoRedirect = false,
             HandleCookies = handleCookies
         });
+    }
+
+    public async Task<string> HostedTokenAsync(string username = AdminUsername, string password = AdminPassword)
+    {
+        var token = await TryHostedLoginAsync(username, password);
+        Assert.NotNull(token);
+        return token;
+    }
+
+    public async Task<string?> TryHostedLoginAsync(string username, string password)
+    {
+        using var http = CreateNonRedirectingHttpClient();
+        var ct = TestContext.Current.CancellationToken;
+        var login = await OAuthLoginTestSupport.BeginSuccessLoginViaAuthorizeAsync(Services, http);
+        using var form = OAuthLoginTestSupport.CreateLoginPost(
+            fields: OAuthLoginTestSupport.LoginFields(login, username, password),
+            cookieHeader: OAuthLoginTestSupport.CookieHeaderFor(login));
+        using var signedIn = await http.SendAsync(form, ct);
+        if (signedIn.StatusCode == HttpStatusCode.OK) return null;
+        Assert.Equal(HttpStatusCode.Found, signedIn.StatusCode);
+        var code = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(signedIn.Headers.Location!.Query)["code"];
+        using var result = await http.PostAsync("/oauth2/token", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "authorization_code",
+            ["client_id"] = OAuthLoginTestSupport.SuccessAppId,
+            ["client_secret"] = "login-success-secret",
+            ["code"] = code.ToString(),
+            ["redirect_uri"] = OAuthLoginTestSupport.SuccessRegisteredUri,
+            ["code_verifier"] = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+        }), ct);
+        result.EnsureSuccessStatusCode();
+        return (await result.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("access_token").GetString();
     }
 
     public HttpClient CreateGatewayHttpClient()

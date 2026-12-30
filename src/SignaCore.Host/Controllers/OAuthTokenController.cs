@@ -12,26 +12,7 @@ using SignaCore.Host.Services;
 namespace SignaCore.Host.Controllers;
 
 /// <summary>
-/// RFC 6749 §3.2 token endpoint. Same issuance pipeline as <see cref="TokenController"/>, standard
-/// wire format: <c>application/x-www-form-urlencoded</c> in, a token response or an error object out,
-/// and real HTTP status codes.
-/// <para>
-/// This endpoint exists alongside <c>/api/auth/token</c> rather than replacing it; the legacy contract
-/// has downstream consumers and stays unchanged. See docs/overview/StandardsConformance.md.
-/// </para>
-/// <para>
-/// The <c>authorization_code</c> grant is redeemed here too (<c>AC-06</c>), through
-/// <see cref="AuthorizationCodeRedemption"/> instead of the validator factory: the grant
-/// deliberately stays unregistered with <see cref="TokenIssuance"/>, because this branch is
-/// not a validator-shaped credential grant. Discovery advertises <c>authorization_code</c>
-/// explicitly as a delivered capability (<c>AC-07</c>), never through validator registration.
-/// </para>
-/// <para>
-/// The <c>refresh_token</c> grant is dispatched by digest classification
-/// (<see cref="InteractiveRefreshRotation"/>): a complete interactive marker enters the
-/// atomic family rotation (<c>EV-29</c>–<c>EV-32</c>); every valid-shape legacy presentation
-/// keeps its current validator path byte for byte (<c>EV-33</c>).
-/// </para>
+/// Accept authorization codes, interactive refresh families and approved token exchanges only.
 /// <para>
 /// Neither action carries <c>[Consumes]</c>: the bounded form gate owns these two endpoints'
 /// media-type decision, and an action-selection constraint would answer 415 ahead of the shared
@@ -43,20 +24,17 @@ namespace SignaCore.Host.Controllers;
 [ApiController]
 public sealed class OAuthTokenController : ControllerBase
 {
-    private readonly TokenIssuance _tokenIssuanceService;
     private readonly IRefreshTokenService _refreshTokenService;
     private readonly AuthorizationCodeRedemption _authorizationCodeRedemption;
     private readonly InteractiveRefreshRotation _interactiveRefreshRotation;
     private readonly AuthMetrics _authMetrics;
 
     public OAuthTokenController(
-        TokenIssuance tokenIssuanceService,
         IRefreshTokenService refreshTokenService,
         AuthorizationCodeRedemption authorizationCodeRedemption,
         InteractiveRefreshRotation interactiveRefreshRotation,
         AuthMetrics authMetrics)
     {
-        _tokenIssuanceService = tokenIssuanceService;
         _refreshTokenService = refreshTokenService;
         _authorizationCodeRedemption = authorizationCodeRedemption;
         _interactiveRefreshRotation = interactiveRefreshRotation;
@@ -73,9 +51,7 @@ public sealed class OAuthTokenController : ControllerBase
         var form = Request.Form;
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
-        // The internal authorization_code branch, dispatched before the grant-type mapping so no
-        // validator is ever registered for it. Exactly one grant_type value may select the branch;
-        // any other cardinality falls through to the shared behavior below.
+        // A grant must be selected by exactly one value.
         if (form["grant_type"].Count == 1
             && string.Equals(
                 form["grant_type"].ToString(),
@@ -85,9 +61,7 @@ public sealed class OAuthTokenController : ControllerBase
             return await RedeemCodeGrantAsync(app, form, stopwatch, cancellationToken);
         }
 
-        // The interactive refresh branch: only a digest-matched row with the complete interactive
-        // marker diverts to the family rotation; every other presentation — no row, a legacy
-        // shape — keeps the legacy grant behavior below untouched (EV-33).
+        // Refresh is exclusive to interactive families. Unknown and retired rows fail closed.
         if (form["grant_type"].Count == 1
             && string.Equals(
                 form["grant_type"].ToString(),
@@ -115,16 +89,9 @@ public sealed class OAuthTokenController : ControllerBase
                 return RespondInteractiveRefresh(rotation);
             }
 
-            // A Public client_id never authorizes the legacy refresh validator. Missing and
-            // legacy digest rows have the same generic answer as a mismatched family.
-            if (app.ClientType == OidcClientType.Public)
-            {
-                return RespondInteractiveRefresh(InteractiveRefreshRotationOutcome.Failure(
-                    StatusCodes.Status400BadRequest,
-                    OAuthErrorCodes.InvalidGrant,
-                    "The refresh token is invalid.",
-                    "invalid_grant"));
-            }
+            return RespondInteractiveRefresh(InteractiveRefreshRotationOutcome.Failure(
+                StatusCodes.Status400BadRequest, OAuthErrorCodes.InvalidGrant,
+                "The refresh token is invalid.", "invalid_grant"));
         }
 
         if (form["grant_type"].ToString() == AccessTokenDelegation.Grant)
@@ -157,58 +124,8 @@ public sealed class OAuthTokenController : ControllerBase
             return FinishToken(AuthMetrics.OidcMetricEndpoints.Token, Error(OAuthErrorCodes.InvalidRequest, "grant_type is required."), app.AppId, stopwatch);
         }
 
-        // An unknown wire name maps to unsupported_grant_type without entering token issuance.
-        var grantType = OAuthGrantTypes.ToInternal(wireGrantType);
-        if (grantType == null || !_tokenIssuanceService.IsSupportedGrantType(grantType))
-        {
-            return FinishToken(AuthMetrics.OidcMetricEndpoints.Token, Error(
-                OAuthErrorCodes.UnsupportedGrantType,
-                $"grant_type '{wireGrantType}' is not supported."), app.AppId, stopwatch);
-        }
-
-        // RFC 6749 §3.3: scopes are not supported, so reject an explicit scope instead of silently
-        // issuing a token whose authority differs from what the client requested.
-        var requestedScope = form["scope"].ToString();
-        if (!string.IsNullOrWhiteSpace(requestedScope))
-        {
-            return FinishToken(AuthMetrics.OidcMetricEndpoints.Token, Error(OAuthErrorCodes.InvalidScope, "This authorization server does not support scopes."), app.AppId, stopwatch);
-        }
-
-        var outcome = await _tokenIssuanceService.IssueAsync(
-            new TokenIssuanceRequest(
-                grantType,
-                app,
-                Value(form["username"]),
-                Value(form["password"]),
-                Value(form["phone"]),
-                Value(form["code"]),
-                Value(form["refresh_token"]),
-                HttpContext.GetClientIp(),
-                HttpContext.GetUserAgent(),
-                HttpContext.GetCorrelationId()),
-            cancellationToken);
-
-        if (!outcome.IsSuccess)
-        {
-            return FinishToken(AuthMetrics.OidcMetricEndpoints.Token, Error(outcome.ErrorCode, outcome.ErrorMessage), app.AppId, stopwatch, outcome.ErrorCode);
-        }
-
-        // RFC 6749 §5.1: successful responses must use no-store so intermediaries do not cache tokens.
-        Response.Headers.CacheControl = "no-store";
-        Response.Headers.Pragma = "no-cache";
-
-        var body = new Dictionary<string, object>
-        {
-            ["access_token"] = outcome.AccessToken,
-            ["token_type"] = "Bearer",
-            ["expires_in"] = outcome.ExpiresIn
-        };
-        if (!string.IsNullOrEmpty(outcome.RefreshToken))
-        {
-            body["refresh_token"] = outcome.RefreshToken;
-        }
-
-        return FinishToken(AuthMetrics.OidcMetricEndpoints.Token, Ok(body), app.AppId, stopwatch, "success");
+        return FinishToken(AuthMetrics.OidcMetricEndpoints.Token,
+            Error(OAuthErrorCodes.UnsupportedGrantType, "Unsupported grant type."), app.AppId, stopwatch);
     }
 
     /// <summary>
@@ -232,9 +149,7 @@ public sealed class OAuthTokenController : ControllerBase
     }
 
     /// <summary>
-    /// RFC 7009 §2.1 token revocation. Always answers 200 for a syntactically valid request, whether or
-    /// not the token existed — unlike <c>/api/auth/revoke</c>, whose <c>success</c> flag tells the
-    /// caller whether the token was real.
+    /// RFC 7009 §2.1 token revocation. Always answers 200 for a syntactically valid request, regardless of token existence.
     /// </summary>
     [HttpPost("revoke")]
     [EnableRateLimiting(OidcRateLimitPolicies.Revoke)]
@@ -382,12 +297,6 @@ public sealed class OAuthTokenController : ControllerBase
     /// </summary>
     private bool HasUsableBasicCredentials() =>
         BasicClientHeader.TryRead(Request, out _, out _);
-
-    private static string? Value(Microsoft.Extensions.Primitives.StringValues values)
-    {
-        var value = values.ToString();
-        return string.IsNullOrEmpty(value) ? null : value;
-    }
 
     /// <summary>
     /// RFC 6749 §5.2: all errors use 400 except invalid_client, for which authentication returns 401.

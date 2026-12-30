@@ -113,20 +113,6 @@ public class GatewayController : ControllerBase
     /// </para>
     /// </summary>
     [HttpGet("auth-capabilities")]
-    public async Task<ActionResult<GatewayAuthCapabilitiesResponse>> ReadCapabilitiesAsync(
-        [FromServices] BrowserSessionBootstrap bootstrap, CancellationToken cancellationToken)
-    {
-        var result = GetAuthCapabilities();
-        // Legacy clients validate the response body strictly.
-        if (Request.Headers["X-Browser-Session"] == "1" &&
-            await bootstrap.EnabledAsync(HttpContext.GetValidatedApp()!.Id, cancellationToken))
-        {
-            Response.Headers["X-Browser-Session"] = "1";
-        }
-        return result;
-    }
-
-    [NonAction]
     public ActionResult<GatewayAuthCapabilitiesResponse> GetAuthCapabilities()
     {
         var app = HttpContext.GetValidatedApp()

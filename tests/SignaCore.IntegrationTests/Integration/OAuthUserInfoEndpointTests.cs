@@ -234,31 +234,22 @@ public sealed class OAuthUserInfoEndpointTests : IClassFixture<IdentityServerFix
     }
 
     [Fact]
-    public async Task UserInfo_ForALegacySharedAudienceToken_Answers401InvalidToken()
+    public async Task UserInfo_ForASignedTokenWithoutInteractiveClaims_AnswersInsufficientScope()
     {
         await SeedRedeemedTokenAsync("openid profile");
 
-        // A legacy password-grant access token: typ at+jwt and validly signed, but it carries
-        // none of the interactive claims (sid, canonical scope) — insufficient_scope, never
-        // a profile.
-        using var gateway = _fixture.CreateHttpClient();
-        gateway.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
-            "Basic",
-            Convert.ToBase64String(Encoding.UTF8.GetBytes(
-                $"{IdentityServerFixture.GatewayAppId}:{IdentityServerFixture.GatewayAppSecret}")));
-        var issued = await (await gateway.PostAsync("/oauth2/token", new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["grant_type"] = IdentityConstants.GrantTypePassword,
-            ["username"] = IdentityServerFixture.AdminUsername,
-            ["password"] = IdentityServerFixture.AdminPassword
-        }), TestContext.Current.CancellationToken))
-            .Content.ReadFromJsonAsync<JsonElement>(cancellationToken: TestContext.Current.CancellationToken);
+        using var scope = _fixture.Services.CreateScope();
+        var keys = scope.ServiceProvider.GetRequiredService<SignaCore.Domain.Keys.IKeyManager>();
+        await keys.EnsureSigningKeyAsync(TestContext.Current.CancellationToken);
+        var token = scope.ServiceProvider.GetRequiredService<ITokenService>().Generate(
+            [new("sub", (await _fixture.GetAdminAccountIdAsync()).ToString()),
+             new("client_id", IdentityServerFixture.GatewayAppId)], keys.GetCurrentKey(), 1);
 
         using var http = _fixture.CreateHttpClient();
         using var response = await SendAsync(
             http,
             "/oauth2/userinfo",
-            request => request.Headers.Authorization = BearerHeader(issued.GetProperty("access_token").GetString()!),
+            request => request.Headers.Authorization = BearerHeader(token),
             TestContext.Current.CancellationToken);
 
         await AssertErrorRowAsync(response, HttpStatusCode.Forbidden, "insufficient_scope");

@@ -42,7 +42,7 @@ public sealed partial class CorrelationPropagationTests : IClassFixture<Identity
     // ---- Normal host ----
 
     [Fact]
-    public async Task NormalHost_TokenAudit_CarriesOneIdAcrossResponseScopeAccessorAndAudit()
+    public async Task NormalHost_LoginAudit_CarriesOneIdAcrossResponseScopeAccessorAndAudit()
     {
         var capture = new RequestScopeCapture();
         using var factory = _fixture.WithTestServices(services =>
@@ -55,20 +55,16 @@ public sealed partial class CorrelationPropagationTests : IClassFixture<Identity
             services.AddSingleton<ILoggerFactory>(_ => LoggerFactory.Create(logging =>
                 logging.AddProvider(capture)));
         });
-        using var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add("X-Admin-AppId", IdentityServerFixture.GatewayAppId);
-        client.DefaultRequestHeaders.Add("X-Admin-AppSecret", IdentityServerFixture.GatewayAppSecret);
-        client.DefaultRequestHeaders.Add(HeaderName, ValidValue);
-
-        using var response = await client.PostAsJsonAsync(
-            "/api/auth/token",
-            new { grantType = "no_such_grant" },
-            TestContext.Current.CancellationToken);
-
-        // The JSON contract of the endpoint is unchanged by the correlation middleware.
+        using var client = factory.CreateClient(new()
+        {
+            BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = false
+        });
+        var login = await OAuthLoginTestSupport.BeginSuccessLoginViaAuthorizeAsync(factory.Services, client);
+        using var request = OAuthLoginTestSupport.CreateLoginPost(
+            fields: OAuthLoginTestSupport.LoginFields(login, "correlation-user", "incorrect"),
+            cookieHeader: OAuthLoginTestSupport.CookieHeaderFor(login), correlationId: ValidValue);
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        Assert.Contains("unsupported_grant_type", body, StringComparison.Ordinal);
 
         // 1. The response header echoes the accepted value.
         Assert.Equal(ValidValue, response.Headers.GetValues(HeaderName).Single());
