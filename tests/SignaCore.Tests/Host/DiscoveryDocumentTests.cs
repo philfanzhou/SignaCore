@@ -8,17 +8,10 @@ namespace SignaCore.Tests.Host;
 
 public class DiscoveryDocumentTests
 {
-    private static readonly string[] GrantTypes =
-        [IdentityConstants.GrantTypeRefreshToken, IdentityConstants.GrantTypePassword, IdentityConstants.GrantTypeSms];
-
-    /// <summary>
-    /// Discovery points to the standards-conforming /oauth2/* endpoints rather than the legacy
-    /// /api/auth/* endpoints because clients that consume discovery speak the standard protocol.
-    /// </summary>
     [Fact]
     public void Create_BuildsEndpointsFromTheGivenOrigin()
     {
-        var document = DiscoveryDocument.Create("https://id.example.com", "https://id.example.com/", GrantTypes);
+        var document = DiscoveryDocument.Create("https://id.example.com", "https://id.example.com/");
 
         Assert.Equal("https://id.example.com/.well-known/jwks", document.JwksUri);
         Assert.Equal("https://id.example.com/oauth2/authorize", document.AuthorizationEndpoint);
@@ -26,26 +19,20 @@ public class DiscoveryDocumentTests
         Assert.Equal("https://id.example.com/oauth2/revoke", document.RevocationEndpoint);
     }
 
-    /// <summary>
-    /// grant_types_supported comes from the registered validators rather than a literal list, so this
-    /// test fails if a grant is added without updating discovery. RFC 6749 §4.5 extension grants are
-    /// advertised as absolute URIs. The interactive authorization_code grant is merged in explicitly
-    /// (<c>AC-07</c>) because its redemption branch is not a registered validator.
-    /// </summary>
     [Fact]
     public void Create_AdvertisesTheActualGrantTypesUnderTheirWireNames()
     {
-        var document = DiscoveryDocument.Create("https://id.example.com", "https://id.example.com", GrantTypes);
+        var document = DiscoveryDocument.Create("https://id.example.com", "https://id.example.com");
 
         Assert.Equal(
-            new[] { "authorization_code", IdentityConstants.GrantTypePassword, IdentityConstants.GrantTypeRefreshToken, OAuthGrantTypes.Sms },
+            new[] { "authorization_code", IdentityConstants.GrantTypeRefreshToken },
             document.GrantTypesSupported);
     }
 
     [Fact]
     public void Create_AdvertisesPublicCodeAuthenticationWithoutChangingRevocation()
     {
-        var document = DiscoveryDocument.Create("https://id.example.com", "https://id.example.com", GrantTypes);
+        var document = DiscoveryDocument.Create("https://id.example.com", "https://id.example.com");
 
         Assert.Equal(
             new[] { "client_secret_basic", "client_secret_post", "none" },
@@ -63,7 +50,7 @@ public class DiscoveryDocumentTests
     [Fact]
     public void Create_AdvertisesTheDeliveredInteractiveCore()
     {
-        var document = DiscoveryDocument.Create("https://id.example.com", "https://id.example.com", GrantTypes);
+        var document = DiscoveryDocument.Create("https://id.example.com", "https://id.example.com");
 
         Assert.Equal(["code"], document.ResponseTypesSupported);
         Assert.Equal(["S256"], document.CodeChallengeMethodsSupported);
@@ -80,7 +67,7 @@ public class DiscoveryDocumentTests
     [Fact]
     public void Create_AdvertisesOnlyTheScopesTheRuntimeCompletesToday()
     {
-        var document = DiscoveryDocument.Create("https://id.example.com", "https://id.example.com", GrantTypes);
+        var document = DiscoveryDocument.Create("https://id.example.com", "https://id.example.com");
 
         Assert.Equal(["openid", "profile", "offline_access"], document.ScopesSupported);
         Assert.Equal("https://id.example.com/oauth2/userinfo", document.UserInfoEndpoint);
@@ -91,7 +78,7 @@ public class DiscoveryDocumentTests
     public void ToMetadata_UsesTheSpecifiedSnakeCaseNames()
     {
         var metadata = DiscoveryDocument
-            .Create("https://id.example.com", "https://id.example.com", GrantTypes)
+            .Create("https://id.example.com", "https://id.example.com")
             .ToMetadata();
 
         Assert.Equal("https://id.example.com", metadata["issuer"]);

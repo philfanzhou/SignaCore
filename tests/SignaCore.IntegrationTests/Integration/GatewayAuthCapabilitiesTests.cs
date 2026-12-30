@@ -34,7 +34,6 @@ public sealed class GatewayAuthCapabilitiesTests : IClassFixture<IdentityServerF
 {
     private const string Route = "/api/gateway/auth-capabilities";
     private const string GenericUnauthorizedBody = "{\"message\":\"Invalid or missing gateway credentials.\"}";
-    private const string SmsDisabledMessage = "SMS login is disabled for this application";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -146,20 +145,7 @@ public sealed class GatewayAuthCapabilitiesTests : IClassFixture<IdentityServerF
     {
         using var host = _fixture.WithTestServices(_ => { });
 
-        // A user access token issued through the password grant.
-        string userAccessToken;
-        using (var gateway = CreateClient(host, IdentityServerFixture.GatewayAppId, IdentityServerFixture.GatewayAppSecret))
-        {
-            using var token = await gateway.PostAsJsonAsync("/api/auth/token", new
-            {
-                grantType = IdentityConstants.GrantTypePassword,
-                username = IdentityServerFixture.AdminUsername,
-                password = IdentityServerFixture.AdminPassword
-            }, Ct);
-            var tokenBody = await token.Content.ReadFromJsonAsync<JsonElement>(Ct);
-            Assert.True(tokenBody.GetProperty("success").GetBoolean());
-            userAccessToken = tokenBody.GetProperty("accessToken").GetString()!;
-        }
+        var userAccessToken = await _fixture.HostedTokenAsync();
 
         // A management bearer session for the administrator.
         string managementBearer;
@@ -304,143 +290,6 @@ public sealed class GatewayAuthCapabilitiesTests : IClassFixture<IdentityServerF
         }
     }
 
-    /// <summary>
-    /// A capability answer is UI information, not an authorization: after SMS is turned off, a
-    /// fresh SMS code request and an SMS token request — even one carrying a code issued while SMS
-    /// was on — both get the existing disabled failure. Turning SMS back on restores the existing
-    /// approved/provisioned-account behavior, and another application is never affected.
-    /// </summary>
-    [Theory]
-    [InlineData(SmsLoginMode.AutoProvision)]
-    [InlineData(SmsLoginMode.ManualApproval)]
-    public async Task DisabledAfterARead_FreshSmsRequestsAreRefused_AndReEnablingRestoresThem(SmsLoginMode enabledMode)
-    {
-        var sender = new FakeSmsSender();
-        using var host = _fixture.CreateSmsHost(sender);
-        using var admin = await LoginOnHostAsync(host);
-        var app = await SeedAppAsync(host.Services, enabledMode, OAuthLoginSmsCodeTestSupport.ProfileKey);
-        var other = await SeedAppAsync(host.Services, enabledMode, OAuthLoginSmsCodeTestSupport.ProfileKey);
-        var firstPhone = OAuthLoginSmsCodeTestSupport.NewPhone();
-        var secondPhone = OAuthLoginSmsCodeTestSupport.NewPhone();
-        var otherPhone = OAuthLoginSmsCodeTestSupport.NewPhone();
-        if (enabledMode == SmsLoginMode.ManualApproval)
-        {
-            await ApproveAsync(admin, app, firstPhone);
-            await ApproveAsync(admin, app, secondPhone);
-            await ApproveAsync(admin, other, otherPhone);
-        }
-
-        using var gateway = CreateClient(host, app.AppId, app.Secret);
-        using var otherGateway = CreateClient(host, other.AppId, other.Secret);
-
-        // SMS is on: the read says so, and a code is issued.
-        await AssertCapabilitiesAsync(await gateway.GetAsync(Route, Ct), smsLoginEnabled: true);
-        await AssertSmsCodeAsync(gateway, firstPhone, success: true, message: "Verification code sent");
-        var earlierCode = sender.Calls.Last().Code;
-
-        // The committed change to Disabled is visible to the read and refuses both fresh requests.
-        await SetPolicyThroughAdminAsync(admin, app, "Disabled", OAuthLoginSmsCodeTestSupport.ProfileKey);
-        await AssertCapabilitiesAsync(await gateway.GetAsync(Route, Ct), smsLoginEnabled: false);
-        var sendsBefore = sender.CallCount;
-        await AssertSmsCodeAsync(gateway, secondPhone, success: false, message: SmsDisabledMessage);
-        Assert.Equal(sendsBefore, sender.CallCount);
-        await AssertSmsTokenAsync(gateway, firstPhone, earlierCode, success: false, message: SmsDisabledMessage);
-
-        // The other application keeps its own policy and behavior throughout.
-        await AssertCapabilitiesAsync(await otherGateway.GetAsync(Route, Ct), smsLoginEnabled: true);
-        await AssertSmsCodeAsync(otherGateway, otherPhone, success: true, message: "Verification code sent");
-        await AssertSmsTokenAsync(otherGateway, otherPhone, sender.Calls.Last().Code, success: true, message: "Login successful");
-
-        // Re-enabling restores the existing behavior: the unexpired earlier code and a fresh one
-        // both sign in.
-        await SetPolicyThroughAdminAsync(admin, app, enabledMode.ToString(), OAuthLoginSmsCodeTestSupport.ProfileKey);
-        await AssertCapabilitiesAsync(await gateway.GetAsync(Route, Ct), smsLoginEnabled: true);
-        await AssertSmsTokenAsync(gateway, firstPhone, earlierCode, success: true, message: "Login successful");
-        await AssertSmsCodeAsync(gateway, secondPhone, success: true, message: "Verification code sent");
-        await AssertSmsTokenAsync(gateway, secondPhone, sender.Calls.Last().Code, success: true, message: "Login successful");
-        await AssertCapabilitiesAsync(await otherGateway.GetAsync(Route, Ct), smsLoginEnabled: true);
-    }
-
-    // ---- helpers ----
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task BrowserBootstrapRequiresTrustOriginAndProofAndConsumesOnlyOnce(bool viaSms)
-    {
-        var sender = new FakeSmsSender();
-        using var host = _fixture.CreateSmsHost(sender);
-        var source = await SeedAppAsync(host.Services, SmsLoginMode.AutoProvision, OAuthLoginSmsCodeTestSupport.ProfileKey);
-        var target = await SeedAppAsync(host.Services, SmsLoginMode.Disabled, null);
-        using var gateway = CreateClient(host, source.AppId, source.Secret);
-        gateway.DefaultRequestHeaders.Add("X-Browser-Session", "1");
-        using var unavailable = await gateway.GetAsync(Route, Ct);
-        Assert.False(unavailable.Headers.Contains("X-Browser-Session"));
-
-        using var scope = host.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
-        var client = await db.AppRegistrations.SingleAsync(x => x.Id == target.Id, Ct);
-        client.AllowAuthorizationCode = true;
-        db.BrowserSessionTrusts.Add(new() { SourceId = source.Id, TargetId = target.Id });
-        await db.SaveChangesAsync(Ct);
-        using var enabled = await gateway.GetAsync(Route, Ct);
-        Assert.True(enabled.Headers.Contains("X-Browser-Session"));
-
-        var proof = new string('a', 64);
-        var challenge = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-            System.Text.Encoding.ASCII.GetBytes(proof)));
-        var phone = OAuthLoginSmsCodeTestSupport.NewPhone();
-        if (viaSms)
-            await AssertSmsCodeAsync(gateway, phone, success: true, message: "Verification code sent");
-        object grant = viaSms
-            ? new { grantType = "sms", phone, code = sender.Calls.Last().Code, createBrowserSession = true, browserChallenge = challenge }
-            : new
-            {
-                grantType = "password", username = IdentityServerFixture.AdminUsername,
-                password = IdentityServerFixture.AdminPassword, createBrowserSession = true, browserChallenge = challenge
-            };
-        using var result = await gateway.PostAsJsonAsync("/api/auth/token", grant, Ct);
-        var body = await result.Content.ReadFromJsonAsync<JsonElement>(Ct);
-        var ticket = body.GetProperty("browserSessionTicket").GetString();
-        using var browser = CreateClient(host, null, null);
-        var settings = scope.ServiceProvider.GetRequiredService<JwtOptions>();
-        settings.Issuer = "https://localhost";
-        browser.DefaultRequestHeaders.Add("X-Browser-Session", "1");
-        const string path = "/oauth2/session/bootstrap";
-        using var forbidden = await browser.PostAsync(path, null, Ct);
-        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
-        browser.DefaultRequestHeaders.Add("Origin", "https://other.example");
-        using var crossOrigin = await browser.PostAsync(path, null, Ct);
-        Assert.Equal(HttpStatusCode.Forbidden, crossOrigin.StatusCode);
-        browser.DefaultRequestHeaders.Remove("Origin");
-        browser.DefaultRequestHeaders.Add("Origin", "https://localhost");
-        browser.DefaultRequestHeaders.Add("Cookie", $"__Host-sso-ticket={ticket}; __Host-sso-proof={new string('b', 64)}");
-        using var refused = await browser.PostAsync(path, null, Ct);
-        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
-        browser.DefaultRequestHeaders.Remove("Cookie");
-        browser.DefaultRequestHeaders.Add("Cookie", $"__Host-sso-ticket={ticket}; __Host-sso-proof={proof}");
-        using var accepted = await browser.PostAsync(path, null, Ct);
-        Assert.Equal(HttpStatusCode.NoContent, accepted.StatusCode);
-        var cookie = accepted.Headers.GetValues("Set-Cookie").Single(v => v.StartsWith("__Host-signacore_identity="));
-        using var replay = await browser.PostAsync(path, null, Ct);
-        Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
-        browser.DefaultRequestHeaders.Remove("Cookie");
-        browser.DefaultRequestHeaders.Add("Cookie", cookie.Split(';')[0]);
-        var session = await db.IdentitySessions.AsNoTracking().SingleAsync(s => s.BrowserSourceId == source.Id, Ct);
-        Assert.Equal(viaSms, session.SmsUserLoginId.HasValue);
-        var admissions = scope.ServiceProvider.GetRequiredService<SignaCore.Domain.Services.Sms.ISmsAdmissionService>();
-        // The trusted target admits passwords but has SMS disabled.
-        Assert.Equal(!viaSms, await SignaCore.Host.Services.InteractiveSessionAuthMethodRules.AdmitsAsync(
-            db, admissions, session, client, Ct));
-        Assert.False(await SignaCore.Host.Services.BrowserSessionBootstrap.AllowedAsync(db, source.Id, source.Id, Ct));
-        await db.BrowserSessionTrusts.Where(t => t.SourceId == source.Id).ExecuteDeleteAsync(Ct);
-        Assert.False(await SignaCore.Host.Services.InteractiveSessionAuthMethodRules.AdmitsAsync(
-            db, admissions, session, client, Ct));
-        using var logout = await browser.PostAsync(path + "/logout", null, Ct);
-        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
-        Assert.NotNull((await db.IdentitySessions.AsNoTracking().SingleAsync(s => s.BrowserSourceId == source.Id, Ct)).RevokedAt);
-    }
-
     private sealed record SeededApp(Guid Id, string AppId, string Secret);
 
     private static async Task<SeededApp> SeedAppAsync(
@@ -529,36 +378,6 @@ public sealed class GatewayAuthCapabilitiesTests : IClassFixture<IdentityServerF
         using var response = await admin.PutAsJsonAsync(
             $"/api/admin/apps/{app.AppId}/sms-policy", new { mode, profileKey }, Ct);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    }
-
-    private static async Task ApproveAsync(HttpClient admin, SeededApp app, string phone)
-    {
-        using var response = await admin.PostAsJsonAsync($"/api/admin/apps/{app.AppId}/sms-users", new { phone }, Ct);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    }
-
-    private static async Task AssertSmsCodeAsync(HttpClient gateway, string phone, bool success, string message)
-    {
-        using var response = await gateway.PostAsJsonAsync("/api/auth/sms-code", new { phone }, Ct);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
-        Assert.Equal(success, body.GetProperty("success").GetBoolean());
-        Assert.Equal(message, body.GetProperty("message").GetString());
-    }
-
-    private static async Task AssertSmsTokenAsync(HttpClient gateway, string phone, string code, bool success, string message)
-    {
-        using var response = await gateway.PostAsJsonAsync("/api/auth/token", new
-        {
-            grantType = IdentityConstants.GrantTypeSms,
-            phone,
-            code
-        }, Ct);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
-        Assert.Equal(success, body.GetProperty("success").GetBoolean());
-        Assert.Equal(message, body.GetProperty("message").GetString());
-        Assert.Equal(success, !string.IsNullOrEmpty(body.GetProperty("accessToken").GetString()));
     }
 
     /// <summary>Logs the bootstrap administrator in on a specific derived host.</summary>

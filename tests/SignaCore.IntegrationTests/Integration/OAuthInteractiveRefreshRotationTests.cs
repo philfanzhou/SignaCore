@@ -54,6 +54,53 @@ public sealed class OAuthInteractiveRefreshRotationTests : IClassFixture<Identit
         _fixture = fixture;
     }
 
+    [Theory]
+    [InlineData("owner", true)]
+    [InlineData("owner", false)]
+    [InlineData("other", true)]
+    [InlineData("other", false)]
+    [InlineData("unknown", true)]
+    [InlineData("unknown", false)]
+    public async Task Revoke_IsIdempotentAndOnlyAffectsTheOwnersNamedMember(string presentation, bool withHint)
+    {
+        var seed = await SeedRedeemedFamilyAsync();
+        using var http = _fixture.CreateHttpClient();
+        http.DefaultRequestHeaders.Authorization = presentation == "other"
+            ? BasicHeader(IdentityServerFixture.GatewayAppId, IdentityServerFixture.GatewayAppSecret)
+            : BasicHeader(AppId, AppSecret);
+        var fields = new Dictionary<string, string>
+        {
+            ["token"] = presentation == "unknown" ? RefreshTokenFamilyStore.GenerateRefreshToken() : seed.RefreshToken
+        };
+        if (withHint) fields["token_type_hint"] = "refresh_token";
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            using var response = await http.PostAsync("/oauth2/revoke", new FormUrlEncodedContent(fields),
+                TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Empty(await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+            var member = Assert.Single(await GetFamilyAsync(seed.RootId));
+            Assert.Equal(presentation == "owner", member.IsRevoked);
+            Assert.Null(member.ConsumedAt);
+        }
+    }
+
+    [Fact]
+    public async Task ConfidentialRefresh_CannotBeReadByAnotherApplicationsOrigin()
+    {
+        var seeded = await SeedRedeemedFamilyAsync();
+        using var http = _fixture.CreateHttpClient();
+        http.DefaultRequestHeaders.Authorization = BasicHeader(AppId, AppSecret);
+        http.DefaultRequestHeaders.TryAddWithoutValidation("Origin", "https://unrelated.test");
+        using var response = await http.PostAsync("/oauth2/token",
+            RefreshForm(seeded.RefreshToken), TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
+        Assert.False(response.Headers.Contains("Access-Control-Allow-Credentials"));
+        Assert.Contains("Origin", response.Headers.Vary);
+        Assert.Contains("no-store", response.Headers.CacheControl!.ToString());
+    }
+
     // ---- Acceptance 1: PS-15 success and the chained rotation ----
 
     [Fact]
@@ -507,13 +554,12 @@ public sealed class OAuthInteractiveRefreshRotationTests : IClassFixture<Identit
     }
 
     [Fact]
-    public async Task Rotate_AMissingDigestKeepsTheLegacyGrantAnswers()
+    public async Task Rotate_AMissingDigestIsAlwaysInvalidGrant()
     {
         await SeedAppAsync();
         using var http = _fixture.CreateHttpClient();
         http.DefaultRequestHeaders.Authorization = BasicHeader(AppId, AppSecret);
 
-        // No scope field: the legacy grant answers its own invalid_grant.
         using var missing = await http.PostAsync(
             "/oauth2/token",
             RefreshForm("this-token-never-existed"),
@@ -522,44 +568,13 @@ public sealed class OAuthInteractiveRefreshRotationTests : IClassFixture<Identit
         var missingBody = await missing.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal("invalid_grant", missingBody.GetProperty("error").GetString());
 
-        // With a scope field the legacy branch keeps its invalid_scope, not IN-27's
-        // invalid_request.
         using var scoped = await http.PostAsync(
             "/oauth2/token",
             RefreshForm("this-token-never-existed", extra: [("scope", "openid")]),
             TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.BadRequest, scoped.StatusCode);
         var scopedBody = await scoped.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal("invalid_scope", scopedBody.GetProperty("error").GetString());
-    }
-
-    [Fact]
-    public async Task Rotate_ALegacyRefreshPresentation_StillRotatesOnTheLegacyPath()
-    {
-        // A real legacy token from the password grant, rotated through the shared endpoint
-        // without any interactive involvement.
-        using var gateway = _fixture.CreateHttpClient();
-        gateway.DefaultRequestHeaders.Authorization = BasicHeader(
-            IdentityServerFixture.GatewayAppId, IdentityServerFixture.GatewayAppSecret);
-        var issued = await (await gateway.PostAsync("/oauth2/token", new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["grant_type"] = IdentityConstants.GrantTypePassword,
-            ["username"] = IdentityServerFixture.AdminUsername,
-            ["password"] = IdentityServerFixture.AdminPassword
-        }), TestContext.Current.CancellationToken))
-            .Content.ReadFromJsonAsync<JsonElement>(cancellationToken: TestContext.Current.CancellationToken);
-
-        var response = await gateway.PostAsync(
-            "/oauth2/token",
-            RefreshForm(issued.GetProperty("refresh_token").GetString()!),
-            TestContext.Current.CancellationToken);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: TestContext.Current.CancellationToken);
-        Assert.NotEqual(issued.GetProperty("refresh_token").GetString(), body.GetProperty("refresh_token").GetString());
-        // The legacy response carries no ID token and no scope echo.
-        Assert.False(body.TryGetProperty("id_token", out _));
-        Assert.False(body.TryGetProperty("scope", out _));
+        Assert.Equal("invalid_grant", scopedBody.GetProperty("error").GetString());
     }
 
     // ---- Acceptance 6: the input contract (IN-20/IN-26/IN-27) ----

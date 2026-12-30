@@ -81,15 +81,19 @@ public sealed class AdminPasswordResetEndpointTests(IdentityServerFixture fixtur
         using var bearer = host.CreateClient();
         bearer.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", issued.Token!);
         using var cookie = await fixture.CreateAdminHttpClientAsync();
+        // Exercise login on this case's own host and its real, independent rate-limit budget.
+        async Task<bool> VerifyLoginAsync(string username, string candidate) =>
+            await fixture.TryHostedLoginAsync(username, candidate, host) != null;
+
         foreach (var admin in new[] { cookie, bearer })
         {
             var target = await SeedAsync();
             using var response = await admin.PostAsJsonAsync(Path(target.Id), new { newPassword = password }, Ct);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            Assert.True(await LoginSucceedsAsync(target.Username, password));
-            Assert.False(await LoginSucceedsAsync(target.Username, OldPassword));
+            Assert.True(await VerifyLoginAsync(target.Username, password));
+            Assert.False(await VerifyLoginAsync(target.Username, OldPassword));
             if (password != password.Trim())
-                Assert.False(await LoginSucceedsAsync(target.Username, password.Trim()));
+                Assert.False(await VerifyLoginAsync(target.Username, password.Trim()));
         }
     }
 
@@ -97,11 +101,7 @@ public sealed class AdminPasswordResetEndpointTests(IdentityServerFixture fixtur
     public async Task AnonymousOrdinaryJwtApplicationAndForgedClaims_AreDeniedWithoutWrites()
     {
         var target = await SeedAsync();
-        using var gateway = fixture.CreateGatewayHttpClient();
-        using var login = await gateway.PostAsJsonAsync("/api/auth/token", new
-        { grantType = IdentityConstants.GrantTypePassword, username = target.Username, password = OldPassword }, Ct);
-        var json = await login.Content.ReadFromJsonAsync<JsonElement>(Ct);
-        var jwt = json.GetProperty("accessToken").GetString()!;
+        var jwt = await fixture.HostedTokenAsync(target.Username, OldPassword);
         using var host = fixture.WithTestServices(_ => { });
         var noPermission = ManagementIdentity.Create(WellKnownManagementAuditOperatorSources.InteractiveAdmin,
             Guid.NewGuid().ToString(), [ManagementPermission.Read], "read operator").ToClaimsPrincipal();
@@ -232,13 +232,8 @@ public sealed class AdminPasswordResetEndpointTests(IdentityServerFixture fixtur
         Assert.DoesNotContain(NewPassword, json.ToString(), StringComparison.Ordinal);
     }
     private async Task<bool> LoginSucceedsAsync(string username, string password)
-    {
-        using var gateway = fixture.CreateGatewayHttpClient();
-        using var response = await gateway.PostAsJsonAsync("/api/auth/token", new
-        { grantType = IdentityConstants.GrantTypePassword, username, password }, Ct);
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
-        return body.TryGetProperty("success", out var success) && success.GetBoolean();
-    }
+        => await fixture.TryHostedLoginAsync(username, password) != null;
+
     private sealed record Seed(Guid Id, string Username, int Count, string Hash);
     private async Task<Seed> SeedAsync(int count = 1)
     {

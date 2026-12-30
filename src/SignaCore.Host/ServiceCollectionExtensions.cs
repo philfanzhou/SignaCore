@@ -435,14 +435,11 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IIdentityValidator, PasswordValidator>();
         services.AddScoped<IIdentityValidator, SmsValidator>();
         services.AddScoped<IIdentityValidator, WechatValidator>();
-        services.AddScoped<IIdentityValidator, RefreshTokenValidator>();
         services.AddScoped<IIdentityValidator, LdapValidator>();
 
         // ---- Validator Factory (auto-builds dictionary from injected validators) ----
         services.AddScoped<ValidatorFactory>();
 
-        // ---- Token issuance pipeline shared by /api/auth/token and /oauth2/token ----
-        services.AddScoped<TokenIssuance>();
         services.AddScoped<AccessTokenDelegation>();
 
         // ---- Internal authorization_code redemption (AC-06), outside the validator factory ----
@@ -613,6 +610,8 @@ public static class ServiceCollectionExtensions
                     ValidateIssuer = true,
                     ValidateAudience = true,
                     ValidateLifetime = true,
+                    ValidTypes = [JwtTokenService.AccessTokenType],
+                    ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
                     ValidateIssuerSigningKey = true,
                     ValidIssuer = jwtOptions.Issuer,
                     ClockSkew = TimeSpan.FromSeconds(30),
@@ -633,8 +632,14 @@ public static class ServiceCollectionExtensions
                     // See docs/overview/StandardsConformance.md for the details.
                     AudienceValidator = (audiences, securityToken, _) =>
                     {
-                        var clientId = (securityToken as System.IdentityModel.Tokens.Jwt.JwtSecurityToken)?
-                            .Claims.FirstOrDefault(claim => claim.Type == IdentityConstants.ClaimClientId)?.Value;
+                        var clientId = securityToken switch
+                        {
+                            Microsoft.IdentityModel.JsonWebTokens.JsonWebToken token =>
+                                token.TryGetPayloadValue<string>(IdentityConstants.ClaimClientId, out var value) ? value : null,
+                            System.IdentityModel.Tokens.Jwt.JwtSecurityToken jwt =>
+                                jwt.Payload.TryGetValue(IdentityConstants.ClaimClientId, out var value) ? value as string : null,
+                            _ => null
+                        };
                         return audiences.Any(audience =>
                             string.Equals(audience, jwtOptions.Audience, StringComparison.Ordinal)
                             || (clientId != null && string.Equals(audience, clientId, StringComparison.Ordinal)));
@@ -642,7 +647,6 @@ public static class ServiceCollectionExtensions
                 };
             });
         services.AddSingleton<IAuthorizationHandler, IdentitySessionHandler>();
-        services.AddScoped<BrowserSessionBootstrap>();
         services.AddScoped<IIdentitySessionCookieReader, IdentitySessionCookieReader>();
         services.AddAuthorizationBuilder()
             .AddPolicy(GatewayAppAuthenticationDefaults.Policy, policy =>

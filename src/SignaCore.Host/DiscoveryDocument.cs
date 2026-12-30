@@ -43,16 +43,12 @@ public sealed record DiscoveryDocument(
 
     public static DiscoveryDocument Create(
         string issuer,
-        string baseUrl,
-        IEnumerable<string> grantTypes)
+        string baseUrl)
     {
         var origin = baseUrl.TrimEnd('/');
         return new DiscoveryDocument(
             Issuer: issuer,
             JwksUri: $"{origin}/.well-known/jwks",
-            // Discovery advertises the standards-shaped endpoints. The legacy /api/auth/token and
-            // /api/auth/revoke routes stay available for existing consumers, but they are not what a
-            // client that reads this document should call: their wire format is not RFC 6749.
             AuthorizationEndpoint: $"{origin}/oauth2/authorize",
             TokenEndpoint: $"{origin}/oauth2/token",
             RevocationEndpoint: $"{origin}/oauth2/revoke",
@@ -62,18 +58,7 @@ public sealed record DiscoveryDocument(
             // The prepared logout's one-time-handle completion at /oauth2/logout remains the
             // package contract and is unchanged.
             EndSessionEndpoint: $"{origin}/oauth2/session/end",
-            // The direct credential grants are the honest set, taken from the registered validators
-            // rather than a literal, so a new grant cannot ship without appearing here. Extension
-            // grants are advertised under the absolute URIs RFC 6749 §4.5 requires, which is what
-            // /oauth2/token accepts. The interactive authorization_code grant is merged in
-            // explicitly (AC-07): its redemption branch is deliberately not a registered validator,
-            // so it must never appear here through validator registration.
-            GrantTypesSupported: grantTypes
-                .Select(OAuthGrantTypes.ToWire)
-                .Append(AuthorizationCodeGrantType)
-                .Distinct(StringComparer.Ordinal)
-                .OrderBy(item => item, StringComparer.Ordinal)
-                .ToArray(),
+            GrantTypesSupported: [AuthorizationCodeGrantType, IdentityConstants.GrantTypeRefreshToken],
             // The delivered interactive core: the authorization endpoint answers response_type=code.
             ResponseTypesSupported: ["code"],
             // RFC 7636: S256 is the only accepted code challenge method; plain is rejected.

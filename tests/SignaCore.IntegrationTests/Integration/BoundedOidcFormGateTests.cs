@@ -251,16 +251,17 @@ public sealed partial class BoundedOidcFormGateTests : IClassFixture<IdentitySer
     [InlineData("pass%C3%B6word", "passöword")]
     public async Task Decoding_IsASingleStrictPass(string encoded, string decoded)
     {
-        using var http = CreateClientWithBasicAuth();
+        var payload = Encoding.UTF8.GetBytes("grant_type=" + encoded);
+        var (context, next, invoked) = CreateContext("/oauth2/token", new ChunkedMemoryStream(payload, 3));
+        await new BoundedOidcFormReadingMiddleware(next).InvokeAsync(context);
+        Assert.True(invoked.Value);
+        Assert.Equal(decoded, context.Request.Form["grant_type"].ToString());
 
-        using var response = await http.PostAsync(
-            "/oauth2/token",
-            RawForm(Encoding.UTF8.GetBytes("grant_type=" + encoded)),
-            TestContext.Current.CancellationToken);
+        using var http = CreateClientWithBasicAuth();
+        using var response = await http.PostAsync("/oauth2/token", RawForm(payload), TestContext.Current.CancellationToken);
         var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        // The dispatch error echoes the once-decoded wire value — proof of exactly one decode.
         Assert.Contains("unsupported_grant_type", body, StringComparison.Ordinal);
-        Assert.Contains(decoded, body, StringComparison.Ordinal);
+        Assert.DoesNotContain(decoded, body, StringComparison.Ordinal);
     }
 
     // ---- No side effects and the shared budget ----
@@ -330,34 +331,21 @@ public sealed partial class BoundedOidcFormGateTests : IClassFixture<IdentitySer
     [Fact]
     public async Task TwoConcurrentLegalRequests_NeverShareFormState()
     {
-        // Two in-flight submissions with distinct values on an isolated host: each owns its own
-        // buffer, parse, and marker, and each dispatch error echoes its own wire value — never
-        // the other request's.
-        using var host = _fixture.WithTestServices(_ => { });
-        using var http = host.CreateClient();
-        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
-            "Basic",
-            Convert.ToBase64String(Encoding.UTF8.GetBytes(
-                $"{IdentityServerFixture.GatewayAppId}:{IdentityServerFixture.GatewayAppSecret}")));
-
-        var firstSend = http.PostAsync(
-            "/oauth2/token",
-            RawForm(Encoding.ASCII.GetBytes("grant_type=alpha-probe&pad=" + new string('a', 200))),
-            TestContext.Current.CancellationToken);
-        var secondSend = http.PostAsync(
-            "/oauth2/token",
-            RawForm(Encoding.ASCII.GetBytes("grant_type=beta-probe&pad=" + new string('b', 200))),
-            TestContext.Current.CancellationToken);        using var first = await firstSend;
-        using var second = await secondSend;
-        var firstBody = await first.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        var secondBody = await second.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-
-        Assert.Contains("unsupported_grant_type", firstBody, StringComparison.Ordinal);
-        Assert.Contains("alpha-probe", firstBody, StringComparison.Ordinal);
-        Assert.DoesNotContain("beta-probe", firstBody, StringComparison.Ordinal);
-        Assert.Contains("unsupported_grant_type", secondBody, StringComparison.Ordinal);
-        Assert.Contains("beta-probe", secondBody, StringComparison.Ordinal);
-        Assert.DoesNotContain("alpha-probe", secondBody, StringComparison.Ordinal);
+        var bothEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int count = 0;
+        async Task SubmitAsync(string grant)
+        {
+            var bytes = Encoding.ASCII.GetBytes("grant_type=" + grant + "&pad=" + new string('x', 200));
+            var (context, _, _) = CreateContext("/oauth2/token", new ChunkedMemoryStream(bytes, 8));
+            await new BoundedOidcFormReadingMiddleware(async ctx =>
+            {
+                if (Interlocked.Increment(ref count) == 2) bothEntered.TrySetResult();
+                await bothEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+                Assert.Equal(grant, ctx.Request.Form["grant_type"].ToString());
+            }).InvokeAsync(context);
+        }
+        await Task.WhenAll(SubmitAsync("alpha-probe"), SubmitAsync("beta-probe"));
+        Assert.Equal(2, count);
     }
 
     // ---- Path variants cannot bypass the gate ----

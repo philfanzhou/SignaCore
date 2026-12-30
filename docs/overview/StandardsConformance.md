@@ -1,14 +1,8 @@
 # OAuth 2.0 / OpenID Connect Conformance
 
-SignaCore exposes two token surfaces:
-
-| Surface | Route | Shape | Status |
-| --- | --- | --- | --- |
-| Standards | `/oauth2/token`, `/oauth2/revoke` | RFC 6749 / RFC 7009 | What discovery advertises; use this for new integrations |
-| Legacy | `/api/auth/token`, `/api/auth/revoke` | JSON, camelCase, HTTP 200 with `success=false` | Frozen contract for existing consumers |
-
-Both run the same issuance pipeline (`TokenIssuance`), so authentication policy, auditing, metrics,
-and lockout behave identically; only the wire format differs.
+Use `/oauth2/token` and `/oauth2/revoke` for standard clients. Trusted first-party
+backends may use the [private embedded protocol](../adr/0013-private-embedded-authentication.md).
+The private protocol is outside Discovery.
 
 **This page describes the current runtime.** SignaCore is now an OpenID Connect provider for a
 narrow, first-party profile: a pre-registered confidential BFF or an enabled Public client can
@@ -48,22 +42,9 @@ its live descendants, and `offline_access` is advertised in Discovery.
 - Failure: HTTP 400 with `{"error": "...", "error_description": "..."}`, except client-authentication
   failure which is HTTP 401 with `WWW-Authenticate: Basic` and `error=invalid_client`.
 
-Grant names follow RFC 6749 §4.5 — extension grants are absolute URIs:
-
-| Login method | `grant_type` at `/oauth2/token` | `grant_type` at `/api/auth/token` |
-| --- | --- | --- |
-| Password | `password` | `password` |
-| Refresh | `refresh_token` | `refresh_token` |
-| SMS | `urn:signacore:params:oauth:grant-type:sms` | `sms` |
-| LDAP | `urn:signacore:params:oauth:grant-type:ldap` | `ldap` |
-| WeChat | `urn:signacore:params:oauth:grant-type:wechat-code` | `wechat_code` |
-
-The short names are rejected at `/oauth2/token` with `unsupported_grant_type`. Extension grants take
-their credentials in the form body: `phone`/`code` for SMS, `code` for WeChat, `username`/`password`
-for LDAP.
-
-`scope` is not supported. A request that carries one is rejected with `invalid_scope` rather than
-silently ignored, so a client never receives a token whose authority differs from what it asked for.
+Use `authorization_code` with S256 PKCE or `refresh_token` with a bound interactive family.
+Approved confidential clients may also exchange an access token for a delegated access token.
+Direct password, SMS, LDAP and WeChat grants return `unsupported_grant_type`.
 
 ### `POST /oauth2/revoke`
 
@@ -174,13 +155,8 @@ are made from the `client_id` claim, not from `aud`.
 
 | Gap | Specification | Impact |
 | --- | --- | --- |
-| ID tokens only for the interactive flow | OIDC Core 1.0 §2 | `id_token` exists for Confidential and enabled Public Authorization Code flows; the direct credential grants keep returning access tokens alone |
-| UserInfo is interactive-flow-only | OIDC Core 1.0 §5.3 | `GET /oauth2/userinfo` serves the closed `PS-16` claim set to a confidential BFF or a Public client holding a live interactive access token; only the bound Public application's exact registered Origin may read its browser response, and direct-grant tokens remain excluded |
-| No `scope` on the direct grants | RFC 6749 §3.3 | The direct credential grants have no way to request or restrict a subset of authority; the interactive flow's scope is fixed by the registration allow list |
-| The `password` grant is the primary flow | OAuth 2.1 draft, BCP 240 | The resource-owner password grant is deprecated in current guidance; it remains here because clients depend on it |
-| Legacy grants lack reuse detection | OAuth 2.0 Security BCP §4.14 | Interactive refresh families rotate atomically and revoke live descendants on replay; the legacy `refresh_token` grant keeps its current rotation without that guarantee (`EV-33`) |
+| Private embedded protocol | Outside OIDC Discovery | Restricted to approved first-party backends |
 | Development `Jwt:Issuer` defaults to `SignaCore` | RFC 8414 §2 | Development remains convenient; production startup requires an absolute HTTPS issuer unless an explicit temporary legacy override is enabled |
-| Legacy `/api/auth/*` routes | RFC 6749 | Kept deliberately; not standards-shaped and not advertised in discovery |
 
 ## Target design, not current behavior
 
@@ -218,10 +194,6 @@ RP-Initiated Logout conformance.
 
 ## Compatibility position
 
-The `/api/auth/token` contract (JSON body, camelCase fields, HTTP 200 with `success=false`) is published
-and has downstream consumers, documented in
-[Auth/GetToken](../modules/Auth/GetToken/06-CONVENTIONS.md). It is frozen, not deprecated: its
-existing fields and behavior do not change, and new conformance work is added at `/oauth2/*` rather
-than changing it. Optional additive fields may still be added; the only one so far is the
-[`code` for an application with SMS login disabled](../modules/Auth/GetToken/02-SPEC.md#legacy-failure-reason)
-on `/api/auth/token` and `/api/auth/sms-code`.
+The JSON credential endpoints, browser bootstrap and cross-application refresh have been retired.
+Follow the [cutover checklist](../adr/0013-private-embedded-authentication.md#rollout-and-rollback)
+before deploying this breaking change.

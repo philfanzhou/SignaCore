@@ -49,11 +49,8 @@ internal static class InteractiveSessionAuthMethodRules
                         select origin).AnyAsync(cancellationToken)) return false;
         }
 
-        if (session.BrowserSourceId is Guid source &&
-            !await BrowserSessionBootstrap.AllowedAsync(dbContext, source, application.Id, cancellationToken))
-        {
-            return false;
-        }
+        // Never reuse a session minted through the retired browser bootstrap.
+        if (session.BrowserSourceId != null) return false;
 
         if (string.Equals(session.AuthMethod, IdentityConstants.AuthMethodPassword, StringComparison.Ordinal))
         {

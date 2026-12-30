@@ -1,5 +1,7 @@
 # Interactive Refresh Families
 
+> Historical design. [ADR 0013](../adr/0013-private-embedded-authentication.md) supersedes direct grants, browser bootstrap and cross-client refresh.
+
 **Status: delivered by [#294](https://github.com/philfanzhou/SignaCore/issues/294) (storage and
 `EV-21` redemption) and [#98](https://github.com/philfanzhou/SignaCore/issues/98) (atomic
 rotation, reuse detection, descendant revocation, and the `AC-12` Discovery activation); this

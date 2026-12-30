@@ -63,7 +63,6 @@ public class OAuthTokenRevocationControllerTests
     {
         // Revocation uses neither the token issuance service nor the interactive branches.
         var controller = new OAuthTokenController(
-            null!,
             new RefreshTokenService(repository, new RefreshTokenOptions()),
             null!,
             null!,

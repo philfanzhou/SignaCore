@@ -1,5 +1,7 @@
 # Interactive ID and Access Tokens
 
+> Historical design. [ADR 0013](../adr/0013-private-embedded-authentication.md) supersedes direct grants, browser bootstrap and cross-client refresh.
+
 **Status: target design.** Read the [directory boundary](./README.md), the
 [canonical model](./CanonicalSemanticModel.md), and
 [authorization-code redemption](./TokenEndpoint.md) first.

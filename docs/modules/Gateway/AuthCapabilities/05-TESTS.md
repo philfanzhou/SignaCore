@@ -1,5 +1,7 @@
 # Gateway Auth Capabilities: Test Plan
 
+> Historical design. [ADR 0013](../../../adr/0013-private-embedded-authentication.md) supersedes direct grants, browser bootstrap and cross-client refresh.
+
 ## Required coverage
 
 - All three SMS modes, with and without a provider profile, return exactly two boolean fields
