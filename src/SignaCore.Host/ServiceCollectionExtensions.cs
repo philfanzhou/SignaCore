@@ -610,6 +610,8 @@ public static class ServiceCollectionExtensions
                     ValidateIssuer = true,
                     ValidateAudience = true,
                     ValidateLifetime = true,
+                    ValidTypes = [JwtTokenService.AccessTokenType],
+                    ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
                     ValidateIssuerSigningKey = true,
                     ValidIssuer = jwtOptions.Issuer,
                     ClockSkew = TimeSpan.FromSeconds(30),
@@ -630,8 +632,14 @@ public static class ServiceCollectionExtensions
                     // See docs/overview/StandardsConformance.md for the details.
                     AudienceValidator = (audiences, securityToken, _) =>
                     {
-                        var clientId = (securityToken as System.IdentityModel.Tokens.Jwt.JwtSecurityToken)?
-                            .Claims.FirstOrDefault(claim => claim.Type == IdentityConstants.ClaimClientId)?.Value;
+                        var clientId = securityToken switch
+                        {
+                            Microsoft.IdentityModel.JsonWebTokens.JsonWebToken token =>
+                                token.TryGetPayloadValue<string>(IdentityConstants.ClaimClientId, out var value) ? value : null,
+                            System.IdentityModel.Tokens.Jwt.JwtSecurityToken jwt =>
+                                jwt.Payload.TryGetValue(IdentityConstants.ClaimClientId, out var value) ? value as string : null,
+                            _ => null
+                        };
                         return audiences.Any(audience =>
                             string.Equals(audience, jwtOptions.Audience, StringComparison.Ordinal)
                             || (clientId != null && string.Equals(audience, clientId, StringComparison.Ordinal)));

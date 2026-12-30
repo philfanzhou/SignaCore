@@ -54,10 +54,6 @@ public sealed class ProfilePasswordChangeTests : IClassFixture<IdentityServerFix
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        // The new password logs in; the old one no longer does.
-        Assert.True(await LoginSucceedsAsync(seed.Username, NewPassword));
-        Assert.False(await LoginSucceedsAsync(seed.Username, OldPassword));
-
         await AssertDbAsync(async context =>
         {
             // Every session of the account is revoked with the canonical reason, including the
@@ -65,7 +61,7 @@ public sealed class ProfilePasswordChangeTests : IClassFixture<IdentityServerFix
             var sessions = await context.IdentitySessions.AsNoTracking()
                 .Where(row => row.AccountId == seed.AccountId)
                 .ToListAsync(TestContext.Current.CancellationToken);
-            Assert.Equal(2, sessions.Count);
+            Assert.Equal(3, sessions.Count);
             Assert.All(sessions, session =>
             {
                 Assert.NotNull(session.RevokedAt);
@@ -83,10 +79,14 @@ public sealed class ProfilePasswordChangeTests : IClassFixture<IdentityServerFix
                 (await SharedSettingTestDatabase.LoadSharedAuditRowsAsync(context, TestContext.Current.CancellationToken))
                 .Where(row => row.Action == "password_changed"
                     && row.TargetId == seed.AccountId.ToString()));
-            Assert.Contains("revoked sessions: 2", audit.SecurityDescription, StringComparison.Ordinal);
+            Assert.Contains("revoked sessions: 3", audit.SecurityDescription, StringComparison.Ordinal);
             Assert.Contains("revoked family members: 1", audit.SecurityDescription, StringComparison.Ordinal);
             Assert.Contains("revoked legacy tokens: ", audit.SecurityDescription, StringComparison.Ordinal);
         });
+
+        // A successful hosted login creates a fresh session after account-wide revocation.
+        Assert.True(await LoginSucceedsAsync(seed.Username, NewPassword));
+        Assert.False(await LoginSucceedsAsync(seed.Username, OldPassword));
     }
 
     [Fact]
@@ -127,7 +127,7 @@ public sealed class ProfilePasswordChangeTests : IClassFixture<IdentityServerFix
             var sessions = await context.IdentitySessions.AsNoTracking()
                 .Where(row => row.AccountId == seed.AccountId)
                 .ToListAsync(TestContext.Current.CancellationToken);
-            Assert.Equal(2, sessions.Count);
+            Assert.Equal(3, sessions.Count);
             Assert.All(sessions, session => Assert.Null(session.RevokedAt));
 
             Assert.Empty((await SharedSettingTestDatabase.LoadSharedAuditRowsAsync(
@@ -193,7 +193,7 @@ public sealed class ProfilePasswordChangeTests : IClassFixture<IdentityServerFix
             var sessions = await context.IdentitySessions.AsNoTracking()
                 .Where(row => row.AccountId == seed.AccountId)
                 .ToListAsync(TestContext.Current.CancellationToken);
-            Assert.Equal(2, sessions.Count);
+            Assert.Equal(3, sessions.Count);
             Assert.All(sessions, session => Assert.Null(session.RevokedAt));
 
             Assert.Empty((await SharedSettingTestDatabase.LoadSharedAuditRowsAsync(

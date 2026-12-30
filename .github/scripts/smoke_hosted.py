@@ -85,7 +85,9 @@ def main():
     refresh = dict(grant_type="refresh_token", refresh_token=issued["refresh_token"])
     rotated = token(**refresh)
     assert rotated["refresh_token"] and rotated["refresh_token"] != issued["refresh_token"]
-    assert token(400, **refresh)["error"] == "invalid_grant"
+    replay = token(400, **refresh)
+    if replay.get("error") != "invalid_grant" or "access_token" in replay:
+        raise RuntimeError("consumed refresh token replay was accepted")
 
 
 if __name__ == "__main__":

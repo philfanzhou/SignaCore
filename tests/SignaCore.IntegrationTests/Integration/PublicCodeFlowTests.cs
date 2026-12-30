@@ -536,39 +536,6 @@ public sealed class PublicCodeFlowTests(IdentityServerFixture fixture) : IClassF
             AssertReadableBy(stillLive, origin);
         }
 
-        // A Confidential client's refresh stays unreadable even with a Public application's Origin.
-        using (var password = new HttpRequestMessage(HttpMethod.Post, "/oauth2/token")
-               {
-                   Content = new FormUrlEncodedContent(new Dictionary<string, string>
-                   {
-                       ["grant_type"] = "password",
-                       ["username"] = IdentityServerFixture.AdminUsername,
-                       ["password"] = IdentityServerFixture.AdminPassword,
-                       ["client_id"] = IdentityServerFixture.GatewayAppId,
-                       ["client_secret"] = IdentityServerFixture.GatewayAppSecret
-                   })
-               })
-        {
-            using var issued = await browser.SendAsync(password, token);
-            Assert.Equal(HttpStatusCode.OK, issued.StatusCode);
-            var legacyRefresh = (await issued.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: token))
-                .GetProperty("refresh_token").GetString()!;
-            using var confidential = new HttpRequestMessage(HttpMethod.Post, "/oauth2/token")
-            {
-                Content = new FormUrlEncodedContent(new Dictionary<string, string>
-                {
-                    ["grant_type"] = "refresh_token",
-                    ["client_id"] = IdentityServerFixture.GatewayAppId,
-                    ["client_secret"] = IdentityServerFixture.GatewayAppSecret,
-                    ["refresh_token"] = legacyRefresh
-                })
-            };
-            confidential.Headers.TryAddWithoutValidation("Origin", origin);
-            using var response = await browser.SendAsync(confidential, token);
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            AssertNotReadable(response);
-        }
-
         // Protocol errors after client authentication are readable: reuse revokes the descendants.
         var reusedRoot = await RedeemOfflineRootAsync(browser, appId, identityCookie, token);
         using var reusedRotation = await browser.SendAsync(RefreshRequest(appId, reusedRoot, origin), token);

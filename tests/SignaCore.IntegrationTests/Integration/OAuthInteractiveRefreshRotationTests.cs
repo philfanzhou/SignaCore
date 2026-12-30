@@ -54,6 +54,22 @@ public sealed class OAuthInteractiveRefreshRotationTests : IClassFixture<Identit
         _fixture = fixture;
     }
 
+    [Fact]
+    public async Task ConfidentialRefresh_CannotBeReadByAnotherApplicationsOrigin()
+    {
+        var seeded = await SeedRedeemedFamilyAsync();
+        using var http = _fixture.CreateHttpClient();
+        http.DefaultRequestHeaders.Authorization = BasicHeader(AppId, AppSecret);
+        http.DefaultRequestHeaders.TryAddWithoutValidation("Origin", "https://unrelated.test");
+        using var response = await http.PostAsync("/oauth2/token",
+            RefreshForm(seeded.RefreshToken), TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
+        Assert.False(response.Headers.Contains("Access-Control-Allow-Credentials"));
+        Assert.Contains("Origin", response.Headers.Vary);
+        Assert.Contains("no-store", response.Headers.CacheControl!.ToString());
+    }
+
     // ---- Acceptance 1: PS-15 success and the chained rotation ----
 
     [Fact]

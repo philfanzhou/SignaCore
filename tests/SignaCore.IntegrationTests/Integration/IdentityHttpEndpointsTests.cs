@@ -209,6 +209,21 @@ public class IdentityHttpEndpointsTests : IClassFixture<IdentityServerFixture>
         return http;
     }
 
+    [Fact]
+    public async Task ProfileRejectsSignedAccessTokenWithMismatchedClientAndAudience()
+    {
+        using var scope = _fixture.Services.CreateScope();
+        var keys = scope.ServiceProvider.GetRequiredService<IKeyManager>();
+        await keys.EnsureSigningKeyAsync(TestContext.Current.CancellationToken);
+        var token = scope.ServiceProvider.GetRequiredService<SignaCore.Domain.Services.ITokenService>().Generate(
+            [new("sub", (await _fixture.GetAdminAccountIdAsync()).ToString()),
+             new("client_id", "first-app")], keys.GetCurrentKey(), 1, "another-app");
+        using var http = _fixture.CreateHttpClient();
+        http.DefaultRequestHeaders.Authorization = new("Bearer", token);
+        using var reply = await http.GetAsync("/api/profile/me", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, reply.StatusCode);
+    }
+
     /// <summary>
     /// The issuer in the discovery document has to match the iss of an actually issued token exactly;
     /// otherwise any client that validates the issuer per the standard rejects the tokens this
@@ -1253,7 +1268,12 @@ public class IdentityServerFixture : IAsyncLifetime
             ["code_verifier"] = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
         }), ct);
         result.EnsureSuccessStatusCode();
-        return (await result.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("access_token").GetString();
+        var tokens = await result.Content.ReadFromJsonAsync<JsonElement>(ct);
+        using var idCheck = new HttpRequestMessage(HttpMethod.Get, "/api/profile/me");
+        idCheck.Headers.Authorization = new("Bearer", tokens.GetProperty("id_token").GetString());
+        using var rejected = await http.SendAsync(idCheck, ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+        return tokens.GetProperty("access_token").GetString();
     }
 
     public HttpClient CreateGatewayHttpClient()

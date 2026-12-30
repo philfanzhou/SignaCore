@@ -247,8 +247,11 @@ if args[:2] == ['image','inspect']:
         for marker in ['name: Build & Test', 'name: Database Contract Matrix',
                        'Scan image for high and critical vulnerabilities', 'Generate image SBOM',
                        'verify_oidc_matrix.py reports',
-                       'Setup Mode assertions', 'Token issuance end-to-end', 'consumed refresh token replay was accepted']:
+                       'Setup Mode assertions', 'Token issuance end-to-end', 'python3 .github/scripts/smoke_hosted.py']:
             self.assertIn(marker, workflow)
+        hosted = (ROOT / '.github/scripts/smoke_hosted.py').read_text()
+        self.assertIn('replay = token(400, **refresh)', hosted)
+        self.assertIn('consumed refresh token replay was accepted', hosted)
         for file in (ROOT / 'tests').rglob('*.cs'):
             if 'new PostgreSqlBuilder' in file.read_text():
                 # Input can be factored within a class or into a sibling partial member.

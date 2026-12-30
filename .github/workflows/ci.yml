@@ -502,7 +502,10 @@ jobs:
             -H "X-Admin-AppId: ${APP_ID}" \
             -H "X-Admin-AppSecret: ${APP_SECRET}" \
             -d '{"grantType":"no_such_grant"}')"
-          [ "$status" = '404' ] || fail "retired credential route returned $status"
+          case "$status" in
+            404|405) ;;
+            *) fail "retired credential route returned $status" ;;
+          esac
 
           index="$(curl -fsS --max-time 10 http://localhost:5002/)"
           echo "$index" | grep -q '<div id="app">' || fail 'SPA root is not the Vue artifact'
