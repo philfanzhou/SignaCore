@@ -72,8 +72,9 @@ public class CleanupWorker : BackgroundService
         if (scope.ServiceProvider.GetService<IdentityDbContext>() is { } database)
         {
             var cutoff = DateTimeOffset.UtcNow;
-            await database.EmbeddedTransactions.Where(x => x.RetainUntil <= cutoff)
-                .ExecuteDeleteAsync(cancellationToken);
+            var expired = database.EmbeddedTransactions.Where(x => x.RetainUntil <= cutoff);
+            if (await expired.AnyAsync(cancellationToken))
+                await expired.ExecuteDeleteAsync(cancellationToken);
         }
 
         var deletedAuthorizationRequests = await authorizationRequestStore.CleanupExpiredAsync(

@@ -12,7 +12,7 @@ namespace SignaCore.Host;
 public static class AdminSpaRouting
 {
     private static readonly string[] NonSpaPrefixes =
-        ["/api", "/oauth2", "/.well-known", "/health", "/metrics", "/management"];
+        ["/api", "/internal", "/oauth2", "/.well-known", "/health", "/metrics", "/management"];
 
     /// <summary>
     /// Decides whether the normal host's SPA fallback endpoint should serve the console for a
