@@ -76,7 +76,7 @@ public static class OidcRateLimitPolicies
     };
 
     public static bool IsInteractiveEndpoint(PathString path) =>
-        Endpoints.Contains(path.Value ?? string.Empty);
+        path.StartsWithSegments("/internal/embedded/v1") || Endpoints.Contains(path.Value ?? string.Empty);
 
     /// <summary>
     /// Whether this interactive endpoint is partitioned by the source network alone. The partition

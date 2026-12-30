@@ -668,7 +668,7 @@ jobs:
       - name: Verify integration shard results
         if: ${{ !cancelled() }}
         run: |
-          node .github/scripts/verify_integration_shards.mjs reports --shards 6 --expected-total 1572 --expected-executed 1332 --expected-skipped 240
+          node .github/scripts/verify_integration_shards.mjs reports --shards 6 --expected-total 1579 --expected-executed 1338 --expected-skipped 241
 
       - name: Enforce required job results
         if: ${{ always() }}

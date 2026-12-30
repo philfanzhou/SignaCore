@@ -609,8 +609,8 @@ public class IdentityHttpEndpointsTests : IClassFixture<IdentityServerFixture>
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: TestContext.Current.CancellationToken);
         var definitions = body.GetProperty("definitions").EnumerateArray().ToList();
 
-        // All 47 product keys, in the pinned order of the shared contract.
-        Assert.Equal(47, definitions.Count);
+        // All 48 product keys, in the pinned order of the shared contract.
+        Assert.Equal(48, definitions.Count);
         Assert.Equal(
             definitions.Select(item => item.GetProperty("key").GetString()).ToList(),
             definitions.Select(item => item.GetProperty("key").GetString())

@@ -617,6 +617,7 @@ app.Use((context, next) =>
         context,
         app.Services.GetRequiredService<Microsoft.AspNetCore.Cors.Infrastructure.ICorsPolicyProvider>());
 });
+app.UseMiddleware<EmbeddedRequestBoundary>();
 app.UseMiddleware<PublicOidcCorsMiddleware>();
 // Redaction moves ahead of the composed pipeline: it ran between authentication and authorization
 // before, and the gateway schemes still authenticate on demand deeper in the pipeline through

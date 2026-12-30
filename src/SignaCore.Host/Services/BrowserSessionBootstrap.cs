@@ -20,7 +20,8 @@ public sealed class BrowserSessionBootstrap(IdentityDbContext db, TimeProvider t
         (from trust in db.BrowserSessionTrusts
          join caller in db.AppRegistrations on trust.SourceId equals caller.Id
          join client in db.AppRegistrations on trust.TargetId equals client.Id
-         where caller.Id == source && caller.IsActive && caller.ClientType == OidcClientType.Confidential
+         where caller.Id == source && !db.EmbeddedApprovals.Any(a => a.AppId == source || a.AppId == client.Id)
+            && caller.IsActive && caller.ClientType == OidcClientType.Confidential
             && client.Id != source && client.IsActive && client.AllowAuthorizationCode
             && (target == null || client.Id == target)
          select trust).AnyAsync(ct);
