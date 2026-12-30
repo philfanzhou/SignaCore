@@ -85,7 +85,8 @@ public class OAuthTokenEndpointTests : IClassFixture<IdentityServerFixture>
     {
         using var http = _fixture.CreateHttpClient();
         var form = path.EndsWith("/token", StringComparison.Ordinal)
-            ? "grant_type=authorization_code&code=unissued" : "token=unknown";
+            ? $"grant_type=authorization_code&code=unissued&client_id={IdentityServerFixture.GatewayAppId}"
+            : "token=unknown";
         using var response = await http.PostAsync(path, new StringContent(form, Encoding.UTF8,
             "application/x-www-form-urlencoded"), TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
