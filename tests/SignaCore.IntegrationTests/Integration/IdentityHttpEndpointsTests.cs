@@ -1246,11 +1246,18 @@ public class IdentityServerFixture : IAsyncLifetime
         return token;
     }
 
-    public async Task<string?> TryHostedLoginAsync(string username, string password)
+    public async Task<string?> TryHostedLoginAsync(
+        string username, string password, WebApplicationFactory<Program>? host = null)
     {
-        using var http = CreateNonRedirectingHttpClient();
+        host ??= _factory!;
+        using var http = host.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            AllowAutoRedirect = false,
+            HandleCookies = false
+        });
         var ct = TestContext.Current.CancellationToken;
-        var login = await OAuthLoginTestSupport.BeginSuccessLoginViaAuthorizeAsync(Services, http);
+        var login = await OAuthLoginTestSupport.BeginSuccessLoginViaAuthorizeAsync(host.Services, http);
         using var form = OAuthLoginTestSupport.CreateLoginPost(
             fields: OAuthLoginTestSupport.LoginFields(login, username, password),
             cookieHeader: OAuthLoginTestSupport.CookieHeaderFor(login));

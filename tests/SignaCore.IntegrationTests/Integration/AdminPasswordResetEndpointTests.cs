@@ -81,15 +81,19 @@ public sealed class AdminPasswordResetEndpointTests(IdentityServerFixture fixtur
         using var bearer = host.CreateClient();
         bearer.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", issued.Token!);
         using var cookie = await fixture.CreateAdminHttpClientAsync();
+        // Exercise login on this case's own host and its real, independent rate-limit budget.
+        async Task<bool> VerifyLoginAsync(string username, string candidate) =>
+            await fixture.TryHostedLoginAsync(username, candidate, host) != null;
+
         foreach (var admin in new[] { cookie, bearer })
         {
             var target = await SeedAsync();
             using var response = await admin.PostAsJsonAsync(Path(target.Id), new { newPassword = password }, Ct);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            Assert.True(await LoginSucceedsAsync(target.Username, password));
-            Assert.False(await LoginSucceedsAsync(target.Username, OldPassword));
+            Assert.True(await VerifyLoginAsync(target.Username, password));
+            Assert.False(await VerifyLoginAsync(target.Username, OldPassword));
             if (password != password.Trim())
-                Assert.False(await LoginSucceedsAsync(target.Username, password.Trim()));
+                Assert.False(await VerifyLoginAsync(target.Username, password.Trim()));
         }
     }
 
