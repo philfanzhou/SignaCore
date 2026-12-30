@@ -31,41 +31,88 @@ public class OAuthTokenEndpointTests : IClassFixture<IdentityServerFixture>
     }
 
     [Theory]
-    [InlineData("/api/auth/token")]
-    [InlineData("/api/auth/sms-code")]
-    [InlineData("/api/auth/revoke")]
-    [InlineData("/oauth2/session/bootstrap")]
-    [InlineData("/oauth2/session/bootstrap/logout")]
-    public async Task CredentialEntryPointsAreRetired(string path)
+    [InlineData("/api/auth/token", true)]
+    [InlineData("/api/auth/token", false)]
+    [InlineData("/api/auth/sms-code", true)]
+    [InlineData("/api/auth/sms-code", false)]
+    [InlineData("/api/auth/revoke", true)]
+    [InlineData("/api/auth/revoke", false)]
+    [InlineData("/oauth2/session/bootstrap", true)]
+    [InlineData("/oauth2/session/bootstrap", false)]
+    [InlineData("/oauth2/session/bootstrap/logout", true)]
+    [InlineData("/oauth2/session/bootstrap/logout", false)]
+    public async Task CredentialEntryPointsAreRetired(string path, bool gateway)
     {
-        using var http = _fixture.CreateGatewayHttpClient();
+        using var http = gateway ? _fixture.CreateGatewayHttpClient() : _fixture.CreateHttpClient();
         using var response = await http.PostAsJsonAsync(path, new { grantType = "password" }, TestContext.Current.CancellationToken);
         Assert.True(response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
     }
 
     [Theory]
-    [InlineData("password")]
-    [InlineData("sms")]
-    [InlineData("ldap")]
-    [InlineData("wechat_code")]
-    [InlineData("urn:signacore:params:oauth:grant-type:sms")]
-    [InlineData("urn:signacore:params:oauth:grant-type:ldap")]
-    [InlineData("urn:signacore:params:oauth:grant-type:wechat-code")]
-    public async Task DirectCredentialsNeverIssueTokens(string grant)
+    [InlineData("password", true)]
+    [InlineData("password", false)]
+    [InlineData("sms", true)]
+    [InlineData("sms", false)]
+    [InlineData("ldap", true)]
+    [InlineData("ldap", false)]
+    [InlineData("wechat_code", true)]
+    [InlineData("wechat_code", false)]
+    [InlineData("urn:signacore:params:oauth:grant-type:sms", true)]
+    [InlineData("urn:signacore:params:oauth:grant-type:sms", false)]
+    [InlineData("urn:signacore:params:oauth:grant-type:ldap", true)]
+    [InlineData("urn:signacore:params:oauth:grant-type:ldap", false)]
+    [InlineData("urn:signacore:params:oauth:grant-type:wechat-code", true)]
+    [InlineData("urn:signacore:params:oauth:grant-type:wechat-code", false)]
+    public async Task DirectCredentialsNeverIssueTokens(string grant, bool basic)
     {
-        using var http = CreateClientWithBasicAuth();
-        using var response = await http.PostAsync("/oauth2/token", new FormUrlEncodedContent(
-            new Dictionary<string, string>
-            {
-                ["grant_type"] = grant,
-                ["username"] = IdentityServerFixture.AdminUsername,
-                ["password"] = IdentityServerFixture.AdminPassword
-            }), TestContext.Current.CancellationToken);
+        using var http = basic ? CreateClientWithBasicAuth() : _fixture.CreateHttpClient();
+        var fields = ClientForm(basic);
+        fields["grant_type"] = grant;
+        fields["username"] = IdentityServerFixture.AdminUsername;
+        fields["password"] = IdentityServerFixture.AdminPassword;
+        using var response = await http.PostAsync("/oauth2/token", new FormUrlEncodedContent(fields),
+            TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
         Assert.Equal("unsupported_grant_type", body.GetProperty("error").GetString());
         Assert.False(body.TryGetProperty("access_token", out _));
     }
+
+    [Theory]
+    [InlineData("/oauth2/token")]
+    [InlineData("/oauth2/revoke")]
+    public async Task ConfidentialEndpointsRequireClientAuthentication(string path)
+    {
+        using var http = _fixture.CreateHttpClient();
+        var form = path.EndsWith("/token", StringComparison.Ordinal)
+            ? "grant_type=authorization_code&code=unissued" : "token=unknown";
+        using var response = await http.PostAsync(path, new StringContent(form, Encoding.UTF8,
+            "application/x-www-form-urlencoded"), TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
+        Assert.Equal("invalid_client", body.GetProperty("error").GetString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AuthenticatedRequestStillRequiresGrantType(bool basic)
+    {
+        using var http = basic ? CreateClientWithBasicAuth() : _fixture.CreateHttpClient();
+        var fields = ClientForm(basic);
+        fields["code"] = "unissued";
+        using var response = await http.PostAsync("/oauth2/token", new FormUrlEncodedContent(fields),
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
+        Assert.Equal("invalid_request", body.GetProperty("error").GetString());
+    }
+
+    private static Dictionary<string, string> ClientForm(bool basic) => basic ? [] : new()
+    {
+        ["client_id"] = IdentityServerFixture.GatewayAppId,
+        ["client_secret"] = IdentityServerFixture.GatewayAppSecret
+    };
 
     [Fact]
     public async Task InvalidClientIsRejectedBeforeGrantSelection()

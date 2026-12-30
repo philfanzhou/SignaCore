@@ -54,6 +54,37 @@ public sealed class OAuthInteractiveRefreshRotationTests : IClassFixture<Identit
         _fixture = fixture;
     }
 
+    [Theory]
+    [InlineData("owner", true)]
+    [InlineData("owner", false)]
+    [InlineData("other", true)]
+    [InlineData("other", false)]
+    [InlineData("unknown", true)]
+    [InlineData("unknown", false)]
+    public async Task Revoke_IsIdempotentAndOnlyAffectsTheOwnersNamedMember(string presentation, bool withHint)
+    {
+        var seed = await SeedRedeemedFamilyAsync();
+        using var http = _fixture.CreateHttpClient();
+        http.DefaultRequestHeaders.Authorization = presentation == "other"
+            ? BasicHeader(IdentityServerFixture.GatewayAppId, IdentityServerFixture.GatewayAppSecret)
+            : BasicHeader(AppId, AppSecret);
+        var fields = new Dictionary<string, string>
+        {
+            ["token"] = presentation == "unknown" ? RefreshTokenFamilyStore.GenerateRefreshToken() : seed.RefreshToken
+        };
+        if (withHint) fields["token_type_hint"] = "refresh_token";
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            using var response = await http.PostAsync("/oauth2/revoke", new FormUrlEncodedContent(fields),
+                TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Empty(await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+            var member = Assert.Single(await GetFamilyAsync(seed.RootId));
+            Assert.Equal(presentation == "owner", member.IsRevoked);
+            Assert.Null(member.ConsumedAt);
+        }
+    }
+
     [Fact]
     public async Task ConfidentialRefresh_CannotBeReadByAnotherApplicationsOrigin()
     {
