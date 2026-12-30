@@ -143,6 +143,7 @@ internal sealed class ServiceSettingDefinitions : IServiceSettingDefinitionProvi
         // ---- Callback policy ----
         new("callback.allowed_domains", ServiceSettingValueType.Json, IsSensitive: false, LegacyDefault: "[]"),
         new(DelegationPolicy.Key, ServiceSettingValueType.Json, IsSensitive: false, LegacyDefault: DelegationPolicy.Disabled),
+        new("embedded.enabled", ServiceSettingValueType.Boolean, IsSensitive: false, LegacyDefault: "false"),
         new("callback.allow_private_addresses", ServiceSettingValueType.Boolean, IsSensitive: false, LegacyDefault: "false"),
         new("callback.require_https", ServiceSettingValueType.Boolean, IsSensitive: false, LegacyDefault: "false"),
         // Optional and empty by default, so an aggregate written before this key existed keeps the

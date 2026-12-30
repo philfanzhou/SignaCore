@@ -18,6 +18,9 @@ public class IdentityDbContext : DbContext, IServiceDbContext
     {
     }
 
+    public DbSet<EmbeddedTransaction> EmbeddedTransactions => Set<EmbeddedTransaction>();
+    public DbSet<EmbeddedApproval> EmbeddedApprovals => Set<EmbeddedApproval>();
+    public DbSet<EmbeddedTrust> EmbeddedTrusts => Set<EmbeddedTrust>();
     public DbSet<BrowserSessionTrust> BrowserSessionTrusts => Set<BrowserSessionTrust>();
     public DbSet<BrowserSessionTicket> BrowserSessionTickets => Set<BrowserSessionTicket>();
     public DbSet<AccountEntity> Accounts => Set<AccountEntity>();
@@ -65,6 +68,40 @@ public class IdentityDbContext : DbContext, IServiceDbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+
+        modelBuilder.Entity<EmbeddedApproval>(entity =>
+        {
+            entity.ToTable("embedded_approvals");
+            entity.HasKey(x => x.AppId);
+            entity.HasOne<AppRegistrationEntity>().WithOne().HasForeignKey<EmbeddedApproval>(x => x.AppId);
+            entity.Property(x => x.Version).IsConcurrencyToken();
+            foreach (var field in entity.Metadata.GetProperties())
+                field.SetColumnName(System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(field.Name));
+            ConfigureInstant(entity.Property(x => x.ApprovedAt));
+        });
+        modelBuilder.Entity<EmbeddedTrust>(entity =>
+        {
+            entity.ToTable("embedded_trusts");
+            entity.HasKey(x => new { x.SourceId, x.TargetId });
+            entity.Property(x => x.SourceId).HasColumnName("source_id");
+            entity.Property(x => x.TargetId).HasColumnName("target_id");
+            entity.HasOne<AppRegistrationEntity>().WithMany().HasForeignKey(x => x.SourceId);
+            entity.HasOne<AppRegistrationEntity>().WithMany().HasForeignKey(x => x.TargetId);
+        });
+        modelBuilder.Entity<EmbeddedTransaction>(entity =>
+        {
+            entity.ToTable("embedded_transactions");
+            entity.HasKey(x => x.Digest);
+            entity.HasIndex(x => x.SessionId).IsUnique();
+            entity.HasIndex(x => x.SourceSessionId);
+            entity.HasIndex(x => x.RetainUntil);
+            entity.HasIndex(x => x.Code).IsUnique();
+            foreach (var field in entity.Metadata.GetProperties())
+                field.SetColumnName(System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(field.Name));
+            ConfigureInstant(entity.Property(x => x.Expires));
+            ConfigureInstant(entity.Property(x => x.RetainUntil));
+            ConfigureInstant(entity.Property(x => x.AuthTime));
+        });
 
         modelBuilder.Entity<IdentitySessionEntity>().Property(x => x.BrowserSourceId)
             .HasColumnName("browser_source_id");

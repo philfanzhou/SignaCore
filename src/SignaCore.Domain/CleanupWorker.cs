@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -68,6 +69,14 @@ public class CleanupWorker : BackgroundService
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        if (scope.ServiceProvider.GetService<IdentityDbContext>() is { } database)
+        {
+            var cutoff = DateTimeOffset.UtcNow;
+            var expired = database.EmbeddedTransactions.Where(x => x.RetainUntil <= cutoff);
+            if (await expired.AnyAsync(cancellationToken))
+                await expired.ExecuteDeleteAsync(cancellationToken);
+        }
+
         var deletedAuthorizationRequests = await authorizationRequestStore.CleanupExpiredAsync(
             DateTimeOffset.UtcNow,
             cancellationToken);

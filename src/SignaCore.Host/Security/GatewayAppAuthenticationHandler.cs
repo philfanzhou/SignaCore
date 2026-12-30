@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
+using Microsoft.EntityFrameworkCore;
 using SignaCore.Database;
 using SignaCore.Domain;
 using SignaCore.Domain.Services;
@@ -51,6 +52,11 @@ public sealed class GatewayAppAuthenticationHandler : AuthenticationHandler<Auth
                 LogValueSanitizer.Sanitize(validation.ErrorMessage));
             return AuthenticateResult.Fail("Invalid gateway credentials.");
         }
+
+        if (Request.Path.StartsWithSegments("/api/auth/sms-code")
+            && await Context.RequestServices.GetRequiredService<IdentityDbContext>()
+                .EmbeddedApprovals.AnyAsync(x => x.AppId == validation.App.Id, Context.RequestAborted))
+            return AuthenticateResult.Fail("This application requires interactive authentication.");
 
         Context.Items[IdentityHeaders.ValidatedApp] = validation.App;
 

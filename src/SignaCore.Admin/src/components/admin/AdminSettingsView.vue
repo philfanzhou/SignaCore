@@ -90,6 +90,7 @@ const settingLabels: Record<string, string> = {
   "admin.username": "管理员标识",
   "app.title": "管理控制台标题",
   "callback.allowed_domains": "回调允许域名",
+  "embedded.enabled": "Enable first-party embedded authentication",
   "callback.allow_private_addresses": "允许回调到私有地址",
   "callback.require_https": "回调必须使用 HTTPS",
   "callback.additional_custom_claims": "回调额外允许的自定义声明名",

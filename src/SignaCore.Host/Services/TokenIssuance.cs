@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using SignaCore.Database;
 using SignaCore.Database.Entity;
@@ -88,7 +89,9 @@ public sealed class TokenIssuance
         var appId = request.App.AppId;
         var stopwatch = Stopwatch.StartNew();
 
-        if (!_validatorFactory.IsSupportedGrantType(request.GrantType))
+        // A migrated client may never fall back to direct credentials or legacy refresh.
+        if (!_validatorFactory.IsSupportedGrantType(request.GrantType)
+            || await _dbContext.EmbeddedApprovals.AnyAsync(x => x.AppId == request.App.Id, cancellationToken))
         {
             _logger.LogWarning("Unsupported grant_type: {GrantType}",
                 LogValueSanitizer.SanitizeGrantType(request.GrantType));

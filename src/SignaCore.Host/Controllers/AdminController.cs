@@ -1354,6 +1354,87 @@ public class AdminController : ControllerBase
             trust.CreatedAt.ToUnixTimeSeconds()));
     }
 
+    public sealed record EmbeddedPolicyRequest(bool Enabled, bool Password, bool Sms, string Reason, Guid? Version);
+
+    [HttpGet("apps/{appId}/embedded")]
+    [Authorize(Policy = "AdminSession")]
+    public async Task<IActionResult> ReadEmbedded(string appId, [FromServices] IdentityDbContext db, CancellationToken ct)
+    {
+        var policy = await db.EmbeddedApprovals.AsNoTracking().SingleOrDefaultAsync(
+            x => db.AppRegistrations.Any(a => a.Id == x.AppId && a.AppId == appId), ct);
+        return policy == null ? NotFound() : Ok(policy);
+    }
+
+    [HttpPut("apps/{appId}/embedded")]
+    [Authorize(Policy = "AdminSession")]
+    public async Task<IActionResult> ApproveEmbedded(
+        string appId, [FromBody] EmbeddedPolicyRequest request,
+        [FromServices] IdentityDbContext database,
+        [FromServices] IManagementAuditWriter audit,
+        CancellationToken ct)
+    {
+        var app = await database.AppRegistrations.SingleOrDefaultAsync(a => a.AppId == appId, ct);
+        if (app == null) return NotFound();
+        if (GetAdminIdentity().ActorId is not Guid actor) return Forbid();
+        bool enabled = request.Enabled;
+        if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Length > 256
+            || enabled && !request.Password && !request.Sms) return BadRequest();
+        if (enabled && (!app.IsActive || app.ClientType != OidcClientType.Confidential
+            || app.AudienceMode != AudienceMode.PerApplication || string.IsNullOrEmpty(app.AppSecretHash)))
+            return BadRequest();
+        var approval = await database.EmbeddedApprovals.FindAsync([app.Id], ct);
+        if (approval?.Version != request.Version) return Conflict();
+        if (enabled)
+        {
+            if (approval == null)
+            {
+                approval = new EmbeddedApproval { AppId = app.Id, Reason = request.Reason };
+                database.EmbeddedApprovals.Add(approval);
+            }
+            approval.Version = Guid.NewGuid();
+            approval.ApprovedAt = DateTimeOffset.UtcNow;
+            approval.OperatorId = actor;
+            approval.Reason = request.Reason;
+            approval.Password = request.Password;
+            approval.Sms = request.Sms;
+        }
+        else if (approval != null)
+        {
+            database.EmbeddedApprovals.Remove(approval);
+            database.EmbeddedTrusts.RemoveRange(await database.EmbeddedTrusts
+                .Where(x => x.TargetId == app.Id || x.SourceId == app.Id).ToListAsync(ct));
+        }
+        await AuditAdminAsync(audit, enabled ? "embedded_approved" : "embedded_disabled",
+            "AppRegistration", app.AppId, "Embedded authorization policy changed", ct);
+        await database.SaveChangesAsync(ct);
+        return Ok(new { enabled });
+    }
+
+    [HttpPut("apps/{appId}/embedded-trusts/{sourceAppId}")]
+    [Authorize(Policy = "AdminSession")]
+    public async Task<IActionResult> SetEmbeddedTrust(
+        string appId, string sourceAppId, [FromBody] bool enabled,
+        [FromServices] IdentityDbContext database,
+        [FromServices] IManagementAuditWriter audit,
+        CancellationToken ct)
+    {
+        var target = await database.AppRegistrations.SingleOrDefaultAsync(a => a.AppId == appId, ct);
+        var source = await database.AppRegistrations.SingleOrDefaultAsync(a => a.AppId == sourceAppId, ct);
+        if (target == null || source == null) return NotFound();
+        if (source.Id == target.Id || enabled && (await database.EmbeddedApprovals.CountAsync(
+            x => x.AppId == source.Id || x.AppId == target.Id, ct) != 2))
+            return BadRequest();
+        var edge = await database.EmbeddedTrusts.SingleOrDefaultAsync(
+            x => x.SourceId == source.Id && x.TargetId == target.Id, ct);
+        if (enabled && edge == null)
+            database.EmbeddedTrusts.Add(new EmbeddedTrust { SourceId = source.Id, TargetId = target.Id });
+        if (!enabled && edge != null) database.EmbeddedTrusts.Remove(edge);
+        await AuditAdminAsync(audit, "embedded_trust_changed", "AppRegistration", target.AppId,
+            $"Handoff from {source.AppId}: {enabled}", ct);
+        await database.SaveChangesAsync(ct);
+        return Ok(new { enabled });
+    }
+
     [HttpPut("apps/{appId}/exchange-trusts/{sourceAppId}/delegation")]
     [Authorize(Policy = "AdminSession")]
     public async Task<IActionResult> SetDelegation(

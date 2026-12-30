@@ -31,6 +31,7 @@ public sealed partial class SharedSettingDefinitionMappingTests
         // ---- Callback policy ----
         { "Callback:AllowedDomains", "callback.allowed_domains" },
         { "Delegation:Policy", "delegation.policy" },
+        { "Embedded:Enabled", "embedded.enabled" },
         { "Callback:AllowPrivateAddresses", "callback.allow_private_addresses" },
         { "Callback:RequireHttps", "callback.require_https" },
         { "Callback:AdditionalCustomClaims", "callback.additional_custom_claims" },
@@ -96,6 +97,7 @@ public sealed partial class SharedSettingDefinitionMappingTests
         // ---- Callback policy ----
         { "callback.allowed_domains", "Json", false, false, null },
         { "delegation.policy", "Json", false, true, """{"enabled":false,"rules":[]}""" },
+        { "embedded.enabled", "Boolean", false, true, "false" },
         { "callback.allow_private_addresses", "Boolean", false, true, "false" },
         { "callback.require_https", "Boolean", false, true, "false" },
         { "callback.additional_custom_claims", "Json", false, false, null },

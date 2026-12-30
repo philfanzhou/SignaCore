@@ -14,3 +14,4 @@
 | [0010](./0010-standards-conformant-oidc-and-generic-client-integration.md) | Accepted | Support standard OIDC clients and retire the hosted-login client package |
 | [0011](./0011-offline-refresh-families-outlive-session-expiry.md) | Accepted | Let an offline refresh family outlive its identity session's idle and absolute expiry |
 | [0012](./0012-access-token-delegation.md) | Accepted | Grant short-lived audience-bound delegation independently of refresh exchange |
+| [0013](./0013-private-embedded-authentication.md) | Accepted | Permit private first-party interactions with independently approved handoff |

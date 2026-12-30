@@ -351,6 +351,7 @@ jobs:
         run: |
           set -euo pipefail
 
+          docker inspect -f '{{.State.StartedAt}}' signacore-smoke-app > "$RUNNER_TEMP/setup-start"
           # The plaintext setup code is printed exactly once, to stdout, and is never stored.
           # It is a 32-character Base64URL value on its own line, two lines after the
           # "one-time setup code:" prompt; anchoring on that context avoids matching
@@ -393,8 +394,14 @@ jobs:
         run: |
           # The host stops itself after the response completes; Docker's restart policy brings it
           # back as the normal host. The shared ServiceMantle readiness contract answers 200 with
-          # the shared JSON body; -f fails the request while the endpoint answers 503.
+          # the shared JSON body. The outgoing setup host can also briefly report ready.
+          setup_start="$(cat "$RUNNER_TEMP/setup-start")"
           for i in $(seq 1 120); do
+            started="$(docker inspect -f '{{.State.StartedAt}}' signacore-smoke-app)"
+            if [ -z "$started" ] || [ "$started" = "$setup_start" ]; then
+              sleep 1
+              continue
+            fi
             if curl -fsS --max-time 3 http://localhost:5002/health/ready 2>/dev/null | grep -q '"status":"ready"'; then
               echo "SignaCore ready after ${i}s"
               # /health remains a compatibility alias for readiness.
@@ -668,7 +675,7 @@ jobs:
       - name: Verify integration shard results
         if: ${{ !cancelled() }}
         run: |
-          node .github/scripts/verify_integration_shards.mjs reports --shards 6 --expected-total 1572 --expected-executed 1332 --expected-skipped 240
+          node .github/scripts/verify_integration_shards.mjs reports --shards 6 --expected-total 1579 --expected-executed 1338 --expected-skipped 241
 
       - name: Enforce required job results
         if: ${{ always() }}
