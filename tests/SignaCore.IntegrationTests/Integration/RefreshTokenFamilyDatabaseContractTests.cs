@@ -194,6 +194,40 @@ public sealed class RefreshTokenFamilyDatabaseContractTests
         Assert.Equal(string.Empty, await ReadScalarAsync(context, "PRAGMA foreign_key_check"));
     }
 
+    [Theory]
+    [InlineData("direct")]
+    [InlineData("session")]
+    [InlineData("scope")]
+    [InlineData("auth_time")]
+    public async Task CurrentSchema_RejectsMissingRefreshBindingsWithoutChangingTheFamily(string missing)
+    {
+        await using var database = new SqliteFamilyDatabase();
+        await using var context = new IdentityDbContext(database.BuildOptions());
+        var ct = TestContext.Current.CancellationToken;
+        await context.Database.MigrateAsync(ct);
+        var (account, _, _, session) = await SeedBasicsAsync(context);
+        var now = DateTimeOffset.UtcNow;
+        var root = Guid.NewGuid();
+        await RefreshTokenFamilyTestSupport.InsertInteractiveMemberSqliteAsync(
+            context, root, account, AppId, root, null, session, CanonicalScope, now, now, now.AddHours(1));
+
+        var failure = await Assert.ThrowsAsync<SqliteException>(() => missing switch
+        {
+            "direct" => InsertLegacyRootAsync(context, Guid.NewGuid(), account, now),
+            "session" => context.Database.ExecuteSqlAsync($"UPDATE refresh_tokens SET identity_session_id = NULL WHERE id = {root}", ct),
+            "scope" => context.Database.ExecuteSqlAsync($"UPDATE refresh_tokens SET scope = NULL WHERE id = {root}", ct),
+            "auth_time" => context.Database.ExecuteSqlAsync($"UPDATE refresh_tokens SET auth_time = NULL WHERE id = {root}", ct),
+            _ => throw new ArgumentOutOfRangeException(nameof(missing))
+        });
+        Assert.Equal(1299, failure.SqliteExtendedErrorCode); // SQLITE_CONSTRAINT_NOTNULL
+        var kept = Assert.Single(await context.RefreshTokens.AsNoTracking().ToListAsync(ct));
+        Assert.Equal(root, kept.Id);
+        Assert.Equal(session, kept.IdentitySessionId);
+        Assert.Equal(CanonicalScope, kept.Scope);
+        Assert.Equal(now.UtcTicks / 10, kept.AuthTime.UtcTicks / 10);
+        Assert.False(kept.IsRevoked);
+    }
+
     // ---- Acceptance 2 (+9): the backfill upgrade preserves every legacy value ----
 
     [Fact]
