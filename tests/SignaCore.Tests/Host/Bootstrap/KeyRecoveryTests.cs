@@ -94,15 +94,17 @@ public sealed class KeyRecoveryTests
         {
             Id = Guid.NewGuid(), AppRegistrationId = client.Id, UserLoginId = binding.Id, CreatedAt = now
         });
+        var sessionId = Guid.NewGuid();
         db.IdentitySessions.Add(new IdentitySessionEntity
         {
-            Id = Guid.NewGuid(), AccountId = owner.AccountId, PasswordCredentialId = owner.Id,
+            Id = sessionId, AccountId = owner.AccountId, PasswordCredentialId = owner.Id,
             AuthMethod = IdentityConstants.AuthMethodPassword, AuthTime = now, LastSeenAt = now,
             IdleExpiresAt = now.AddMinutes(15), AbsoluteExpiresAt = now.AddHours(1)
         });
         var family = Guid.NewGuid();
         db.RefreshTokens.Add(new RefreshTokenEntity
         {
+            IdentitySessionId = sessionId, AuthTime = now, Scope = "openid offline_access",
             Id = family, FamilyId = family, AccountId = owner.AccountId, AppId = client.AppId,
             TokenValue = Guid.NewGuid().ToString("N"), CreatedAt = now, ExpiresAt = now.AddHours(1)
         });

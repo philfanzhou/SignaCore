@@ -55,3 +55,10 @@ There is no direct LDAP or WeChat grant replacement. Delay cutover for clients s
 * To roll back, isolate traffic, restore the preceding image and verify approvals before reopening.
   A rollback can restore retired routes. Preserve schema and revocation state. Never restore stale
   grants from backup as part of a routine rollback.
+
+## Storage retirement
+
+The follow-up [RetireDirectGrants migration](../database/migrations.md#retiredirectgrants)
+ends the transition. It enforces the grant cutoff and removes the browser bootstrap stores.
+All refresh paths require a session. Roll back the schema and image together as described
+in that procedure. A prior binary alone cannot open the upgraded schema.

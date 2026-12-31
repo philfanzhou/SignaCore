@@ -145,7 +145,6 @@ internal static class KeyRecoveryCommand
         await db.AuthorizationCodes.ExecuteDeleteAsync();
         await db.AuthorizationRequests.ExecuteDeleteAsync();
         await db.LogoutRequests.ExecuteDeleteAsync();
-        await db.BrowserSessionTickets.ExecuteDeleteAsync();
         await db.Otps.ExecuteDeleteAsync();
         await db.ManagementBearerSessions.ExecuteDeleteAsync();
         await db.RefreshTokens.Where(x => !x.IsRevoked)

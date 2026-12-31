@@ -212,11 +212,24 @@ public sealed class AdminRevocationAndQueryCancellationTests
     {
         var account = new AccountEntity { Id = Guid.NewGuid(), IsActive = true, CreatedAt = DateTimeOffset.UtcNow };
         context.Accounts.Add(account);
+        var session = Guid.NewGuid();
+        var password = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        context.PasswordCredentials.Add(new PasswordCredentialEntity
+        {
+            Id = password, AccountId = account.Id, Username = "revocation", PasswordHash = "synthetic", CreatedAt = now
+        });
+        context.IdentitySessions.Add(new IdentitySessionEntity
+        {
+            Id = session, AccountId = account.Id, AuthMethod = IdentityConstants.AuthMethodPassword,
+            PasswordCredentialId = password, AuthTime = now, LastSeenAt = now,
+            IdleExpiresAt = now.AddMinutes(30), AbsoluteExpiresAt = now.AddHours(1)
+        });
         var seededTokenId = Guid.NewGuid();
         context.RefreshTokens.Add(new RefreshTokenEntity
         {
             Id = seededTokenId,
-            // PS-07: a directly seeded legacy row is the singleton root of its own family.
+            IdentitySessionId = session, Scope = "openid offline_access", AuthTime = now,
             FamilyId = seededTokenId,
             AccountId = account.Id,
             AppId = "revocation-app",

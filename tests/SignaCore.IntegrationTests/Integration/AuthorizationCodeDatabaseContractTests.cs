@@ -136,6 +136,7 @@ public sealed class AuthorizationCodeDatabaseContractTests
         {
             Id = rootId,
             FamilyId = rootId,
+            IdentitySessionId = sessionId, AuthTime = DateTimeOffset.UtcNow, Scope = "openid offline_access",
             AccountId = accountId,
             TokenValue = RefreshTokenDigest.Compute("ps05-family-root-token"),
             CreatedAt = Microsecond(DateTimeOffset.UtcNow),

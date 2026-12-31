@@ -786,7 +786,6 @@ internal sealed class CountingPasswordValidator : IIdentityValidator
 
     public int Calls => Volatile.Read(ref _calls);
 
-    public string GrantType => IdentityConstants.GrantTypePassword;
 
     public Task<ValidationResult> ValidateAsync(ValidationRequest request)
     {

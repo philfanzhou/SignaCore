@@ -88,11 +88,10 @@ public sealed class OidcNamedRevocationDatabaseContractTests
         var ids = await SeedAsync(context);
         var repository = new RefreshTokenRepository(context);
         var expected = await SnapshotAsync(context);
-        Assert.False(await repository.TryRevokeAsync(Token(ids[0]), Ct));
         Assert.False(await repository.TryRevokeForAppAsync(Token(ids[0]), "other-client", Ct));
         Assert.False(await repository.TryRevokeForAppAsync("unknown-token", Owner, Ct));
         // The consumed root is retained as replay evidence; expiry and repeated revocation are no-ops.
-        foreach (var id in ids.Skip(2).Take(3))
+        foreach (var id in ids.Skip(2).Take(4))
         {
             Assert.False(await repository.TryRevokeForAppAsync(Token(id), Owner, Ct));
         }
@@ -114,10 +113,6 @@ public sealed class OidcNamedRevocationDatabaseContractTests
             Assert.False(await repository.TryRevokeForAppAsync(Token(id), Owner, Ct));
             Assert.False(await repository.TryConsumeInteractiveAsync(id, DateTimeOffset.UtcNow, Ct));
         }
-        // Expired legacy rows remain revocable by the owning client, as before EV-14.
-        Assert.True(await repository.TryRevokeForAppAsync(Token(ids[5]), Owner, Ct));
-        expected[(typeof(RefreshTokenEntity), ids[5])][nameof(RefreshTokenEntity.IsRevoked)] = true;
-        await AssertSnapshotAsync(context, expected);
     }
 
     private static async Task<Guid[]> SeedAsync(IdentityDbContext context)
@@ -145,7 +140,7 @@ public sealed class OidcNamedRevocationDatabaseContractTests
             IdleExpiresAt = now.AddMinutes(30), AbsoluteExpiresAt = now.AddHours(1)
         });
         await context.SaveChangesAsync(Ct);
-        // Live root, live child, consumed parent, expired root, revoked root, expired legacy,
+        // Live root, live child, consumed parent, expired root, revoked root, another expired root,
         // and another live family belonging to the same session.
         var ids = Enumerable.Range(0, 7).Select(_ => Guid.NewGuid()).ToArray();
         foreach (var i in new[] { 0, 2, 1, 3, 4, 5, 6 })
@@ -154,8 +149,8 @@ public sealed class OidcNamedRevocationDatabaseContractTests
             {
                 Id = ids[i], FamilyId = i == 1 ? ids[2] : ids[i], ParentId = i == 1 ? ids[2] : null,
                 AccountId = accountId, AppId = Owner, TokenValue = RefreshTokenDigest.Compute(Token(ids[i])),
-                IdentitySessionId = i == 5 ? null : sessionId, Scope = i == 5 ? null : "openid offline_access",
-                AuthTime = i == 5 ? null : now, CreatedAt = now.AddMinutes(-5),
+                IdentitySessionId = sessionId, Scope = "openid offline_access",
+                AuthTime = now, CreatedAt = now.AddMinutes(-5),
                 ExpiresAt = i is 3 or 5 ? now.AddMinutes(-1) : now.AddHours(1),
                 IsRevoked = i == 4, ConsumedAt = i == 2 ? now : null
             });

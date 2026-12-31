@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using SignaCore.Database.Entity;
+using SignaCore.Database.Repositories;
 using SignaCore.Domain;
 using SignaCore.Domain.Services;
 using SignaCore.Domain.Validators;
@@ -24,18 +25,18 @@ namespace SignaCore.Host.Controllers;
 [ApiController]
 public sealed class OAuthTokenController : ControllerBase
 {
-    private readonly IRefreshTokenService _refreshTokenService;
+    private readonly IRefreshTokenRepository _refreshTokens;
     private readonly AuthorizationCodeRedemption _authorizationCodeRedemption;
     private readonly InteractiveRefreshRotation _interactiveRefreshRotation;
     private readonly AuthMetrics _authMetrics;
 
     public OAuthTokenController(
-        IRefreshTokenService refreshTokenService,
+        IRefreshTokenRepository refreshTokens,
         AuthorizationCodeRedemption authorizationCodeRedemption,
         InteractiveRefreshRotation interactiveRefreshRotation,
         AuthMetrics authMetrics)
     {
-        _refreshTokenService = refreshTokenService;
+        _refreshTokens = refreshTokens;
         _authorizationCodeRedemption = authorizationCodeRedemption;
         _interactiveRefreshRotation = interactiveRefreshRotation;
         _authMetrics = authMetrics;
@@ -68,7 +69,7 @@ public sealed class OAuthTokenController : ControllerBase
                 InteractiveRefreshRotation.GrantType,
                 StringComparison.Ordinal))
         {
-            var dispatch = await _interactiveRefreshRotation.RotateAsync(
+            var rotation = await _interactiveRefreshRotation.RotateAsync(
                 app,
                 form,
                 clientCredentialMixPresent: HasUsableBasicCredentials()
@@ -76,22 +77,14 @@ public sealed class OAuthTokenController : ControllerBase
                 HttpContext.GetClientIp(),
                 HttpContext.GetCorrelationId(),
                 cancellationToken);
-            if (dispatch.Handled)
-            {
-                var rotation = dispatch.Outcome!;
-                _authMetrics.RecordOidcEndpointOutcome(
-                    AuthMetrics.OidcMetricEndpoints.Refresh,
-                    rotation.IsSuccess ? "success" : rotation.FailureReason!,
-                    app.AppId);
-                _authMetrics.RecordOidcEndpointDuration(
-                    AuthMetrics.OidcMetricEndpoints.Refresh,
-                    stopwatch.Elapsed.TotalMilliseconds);
-                return RespondInteractiveRefresh(rotation);
-            }
-
-            return RespondInteractiveRefresh(InteractiveRefreshRotationOutcome.Failure(
-                StatusCodes.Status400BadRequest, OAuthErrorCodes.InvalidGrant,
-                "The refresh token is invalid.", "invalid_grant"));
+            _authMetrics.RecordOidcEndpointOutcome(
+                AuthMetrics.OidcMetricEndpoints.Refresh,
+                rotation.IsSuccess ? "success" : rotation.FailureReason!,
+                app.AppId);
+            _authMetrics.RecordOidcEndpointDuration(
+                AuthMetrics.OidcMetricEndpoints.Refresh,
+                stopwatch.Elapsed.TotalMilliseconds);
+            return RespondInteractiveRefresh(rotation);
         }
 
         if (form["grant_type"].ToString() == AccessTokenDelegation.Grant)
@@ -176,7 +169,7 @@ public sealed class OAuthTokenController : ControllerBase
         // RFC 7009 §2.1: revoke only tokens issued to this client. Possessing another client's token
         // is not enough to terminate its session. A mismatch still returns 200 so the response cannot
         // become an oracle for whether a token exists or who owns it.
-        await _refreshTokenService.RevokeForAppAsync(token, app.AppId, cancellationToken);
+        await _refreshTokens.TryRevokeForAppAsync(token, app.AppId, cancellationToken);
         return Ok();
     }
 

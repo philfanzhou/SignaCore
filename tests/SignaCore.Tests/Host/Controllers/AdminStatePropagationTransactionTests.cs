@@ -115,38 +115,6 @@ public sealed class AdminStatePropagationTransactionTests
         Assert.Equal("account_disabled", revisited.RevocationReason);
     }
 
-    /// <summary>A legacy refresh row is structurally out of reach of the account revocation.</summary>
-    [Fact]
-    public async Task DisablingAnAccount_DoesNotRevokeALegacyRefreshRow()
-    {
-        await using var database = await MigratedSqliteTestDatabase.CreateAsync();
-        var seed = await SeedAsync(database.Context);
-        var legacyId = Guid.NewGuid();
-        database.Context.RefreshTokens.Add(new RefreshTokenEntity
-        {
-            Id = legacyId,
-            FamilyId = legacyId,
-            AccountId = seed.AccountId,
-            AppId = AppId,
-            TokenValue = RefreshTokenDigest.Compute("state-propagation-legacy-token"),
-            CreatedAt = DateTimeOffset.UtcNow,
-            ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
-            IsRevoked = false
-        });
-        await database.Context.SaveChangesAsync(TestContext.Current.CancellationToken);
-        database.Context.ChangeTracker.Clear();
-
-        var result = await InvokeAsync(
-            "user-status", database.Context, new EfCoreManagementAuditWriter<IdentityDbContext>(database.Context),
-            seed, TestContext.Current.CancellationToken);
-
-        Assert.IsType<OkObjectResult>(result);
-        database.Context.ChangeTracker.Clear();
-        var legacy = await database.Context.RefreshTokens.AsNoTracking()
-            .SingleAsync(row => row.Id == legacyId, TestContext.Current.CancellationToken);
-        Assert.False(legacy.IsRevoked);
-    }
-
     // ---- Harness ----
 
     private static async Task<IActionResult> InvokeAsync(

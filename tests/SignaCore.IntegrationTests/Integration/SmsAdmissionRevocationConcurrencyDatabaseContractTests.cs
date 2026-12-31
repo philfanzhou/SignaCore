@@ -229,10 +229,9 @@ public sealed class SmsAdmissionRevocationConcurrencyDatabaseContractTests
             clientIp: null,
             correlationId: null,
             TestContext.Current.CancellationToken);
-        Assert.True(dispatch.Handled);
-        return dispatch.Outcome!.IsSuccess
-            ? new RotationSuccess(dispatch.Outcome.RefreshToken)
-            : new RotationFailure(dispatch.Outcome.ErrorCode!);
+        return dispatch.IsSuccess
+            ? new RotationSuccess(dispatch.RefreshToken)
+            : new RotationFailure(dispatch.ErrorCode!);
     }
 
     private static async Task<IActionResult> RevokeAsync(DbContextOptions<IdentityDbContext> options, Seed seed)

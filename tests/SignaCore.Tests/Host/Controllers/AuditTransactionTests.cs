@@ -123,7 +123,7 @@ public sealed class AuditTransactionTests
         credentials.Set("admin", "wrong-value");
         var provider = new IdentityProvider(
             credentials,
-            new ValidatorFactory([validator], NullLogger<ValidatorFactory>.Instance),
+            validator,
             new AdminIdentityOptions { Username = "admin" },
             new AdminLoginStateRecorder(
                 loginAttemptRepository,
@@ -207,12 +207,9 @@ public sealed class AuditTransactionTests
     }
 
     [Fact]
-    public async Task RevokeSmsUser_WhenCleanupDeletesTokenBeforeTheUpdate_StillRevokesAndAudits()
+    public async Task RevokeSmsUser_DeactivatesAdmissionAndAuditsWithoutChangingSessionTokens()
     {
-        // CleanupWorker.RemoveExpiredAndRevokedAsync deletes expired-but-unrevoked rows, which the
-        // revocation query also matches. Drop one such row just before the revoking UPDATE runs.
-        var interceptor = new DeleteRowBeforeRefreshTokenUpdateInterceptor("sms-expired");
-        await using var database = await SqliteTestDatabase.CreateAsync(interceptor);
+        await using var database = await SqliteTestDatabase.CreateAsync();
         var targets = await SeedRevocationTargetsAsync(database.Context);
 
         var auditService = CreateTokenAssertingAuditWriter(database.Context);
@@ -225,15 +222,12 @@ public sealed class AuditTransactionTests
 
         Assert.IsType<OkObjectResult>(result);
         Assert.Equal(1, auditService.ActionCalls);
-        Assert.True(interceptor.Fired);
 
         database.Context.ChangeTracker.Clear();
         Assert.False(await database.Context.AppSmsAccesses
             .Select(access => access.IsActive)
             .SingleAsync(TestContext.Current.CancellationToken));
         Assert.False(await database.Context.RefreshTokens
-            .AnyAsync(token => token.Id == targets.ExpiredSmsTokenId, TestContext.Current.CancellationToken));
-        Assert.True(await database.Context.RefreshTokens
             .Where(token => token.Id == targets.ActiveSmsTokenId)
             .Select(token => token.IsRevoked)
             .SingleAsync(TestContext.Current.CancellationToken));
@@ -449,13 +443,9 @@ public sealed class AuditTransactionTests
         };
         var now = DateTimeOffset.UtcNow;
         var activeSmsToken = CreateRefreshToken(account.Id, app.AppId, "sms-active", now.AddHours(1));
-        activeSmsToken.SmsUserLoginId = userLogin.Id;
         var expiredSmsToken = CreateRefreshToken(account.Id, app.AppId, "sms-expired", now.AddHours(-1));
-        expiredSmsToken.SmsUserLoginId = userLogin.Id;
         var activeWechatToken = CreateRefreshToken(account.Id, app.AppId, "wechat-active", now.AddHours(1));
-        activeWechatToken.WechatUserLoginId = userLogin.Id;
         var activeLdapToken = CreateRefreshToken(account.Id, app.AppId, "ldap-active", now.AddHours(1));
-        activeLdapToken.LdapCredentialId = ldapCredential.Id;
 
         context.Accounts.Add(account);
         context.AppRegistrations.Add(app);
@@ -488,8 +478,20 @@ public sealed class AuditTransactionTests
             IsActive = true,
             CreatedAt = now
         });
-        context.RefreshTokens.AddRange(
-            activeSmsToken, expiredSmsToken, activeWechatToken, activeLdapToken);
+        var sessionId = Guid.NewGuid();
+        context.IdentitySessions.Add(new IdentitySessionEntity
+        {
+            Id = sessionId, AccountId = account.Id, AuthMethod = IdentityConstants.AuthMethodSms,
+            SmsUserLoginId = userLogin.Id, AuthTime = now, LastSeenAt = now,
+            IdleExpiresAt = now.AddMinutes(30), AbsoluteExpiresAt = now.AddHours(1)
+        });
+        foreach (var token in new[] { activeSmsToken, expiredSmsToken, activeWechatToken, activeLdapToken })
+        {
+            token.IdentitySessionId = sessionId;
+            token.Scope = "openid offline_access";
+            token.AuthTime = now;
+            context.RefreshTokens.Add(token);
+        }
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         context.ChangeTracker.Clear();
 
@@ -620,64 +622,6 @@ public sealed class AuditTransactionTests
         Guid ActiveWechatTokenId,
         Guid ActiveLdapTokenId);
 
-    /// <summary>
-    /// Deletes one refresh token on the same connection immediately before the statement that
-    /// revokes refresh tokens, reproducing a cleanup pass that removes a matched row after the
-    /// request started. A tracked per-row update would report zero affected rows here and throw
-    /// <see cref="DbUpdateConcurrencyException"/>.
-    /// </summary>
-    private sealed class DeleteRowBeforeRefreshTokenUpdateInterceptor : DbCommandInterceptor
-    {
-        private readonly string _tokenValue;
-        private int _fired;
-
-        public DeleteRowBeforeRefreshTokenUpdateInterceptor(string tokenValue) => _tokenValue = tokenValue;
-
-        public bool Fired => Volatile.Read(ref _fired) == 1;
-
-        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<int> result,
-            CancellationToken cancellationToken = default)
-        {
-            DeleteIfRevokingRefreshTokens(command);
-            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
-        }
-
-        // A tracked per-row update is sent as "UPDATE ... RETURNING 1", which executes as a reader
-        // rather than a non-query, so both paths have to be covered for the seam to hold whichever
-        // shape the endpoint uses.
-        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<DbDataReader> result,
-            CancellationToken cancellationToken = default)
-        {
-            DeleteIfRevokingRefreshTokens(command);
-            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
-        }
-
-        private void DeleteIfRevokingRefreshTokens(DbCommand command)
-        {
-            if (!command.CommandText.Contains("refresh_tokens", StringComparison.Ordinal) ||
-                !command.CommandText.TrimStart().StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase) ||
-                Interlocked.Exchange(ref _fired, 1) != 0)
-            {
-                return;
-            }
-
-            using var delete = command.Connection!.CreateCommand();
-            delete.Transaction = command.Transaction;
-            delete.CommandText = "DELETE FROM refresh_tokens WHERE token_value = $token";
-            var parameter = delete.CreateParameter();
-            parameter.ParameterName = "$token";
-            parameter.Value = _tokenValue;
-            delete.Parameters.Add(parameter);
-            delete.ExecuteNonQuery();
-        }
-    }
-
     private static AdminController CreateAdminController()
     {
         var controller = AuthTestDoubles.CreateAdminController();
@@ -772,12 +716,6 @@ public sealed class AuditTransactionTests
             _inner = new AppExchangeTrustRepository(context);
             _barrier = barrier;
         }
-
-        public Task<bool> IsTrustedSourceAsync(
-            Guid appRegistrationId,
-            string sourceAppId,
-            CancellationToken cancellationToken = default) =>
-            _inner.IsTrustedSourceAsync(appRegistrationId, sourceAppId, cancellationToken);
 
         public Task<IReadOnlyList<AppExchangeTrust>> ListSourcesAsync(
             Guid appRegistrationId,

@@ -8,7 +8,6 @@
     "SignaCore.IntegrationTests.Integration.LogoutPreparationDatabaseContractTests": 19636,
     "SignaCore.IntegrationTests.Integration.ManagementKeyRingPostgreSqlContractTests": 25987,
     "SignaCore.IntegrationTests.Integration.RefreshTokenFamilyDatabaseContractTests": 1033,
-    "SignaCore.IntegrationTests.Integration.RefreshTokenRotationDatabaseContractTests": 376,
     "SignaCore.IntegrationTests.Integration.ServerDatabaseContractTests": 80590,
     "SignaCore.IntegrationTests.Integration.ServiceMantleInstallationAdoptionTests": 17050,
     "SignaCore.IntegrationTests.Integration.ServiceMantleMigrationGateTests": 47016,

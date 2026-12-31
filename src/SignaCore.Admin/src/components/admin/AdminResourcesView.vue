@@ -36,7 +36,7 @@ function formatMode(mode: string) {
     <div class="console-page-heading">
       <div>
         <h1>应用管理</h1>
-        <p>管理应用注册、回调地址、应用登录许可和跨应用刷新信任。</p>
+        <p>管理应用注册、回调地址、应用登录许可和访问令牌委托信任。</p>
       </div>
       <div class="heading-actions">
         <button

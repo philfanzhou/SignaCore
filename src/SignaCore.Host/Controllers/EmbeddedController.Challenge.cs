@@ -72,7 +72,7 @@ public sealed partial class EmbeddedController
         {
             var username = f["username"].Trim();
             if (username.Length == 0) return Invalid();
-            var result = await validators.GetValidator(IdentityConstants.GrantTypePassword).ValidateAsync(
+            var result = await passwordValidator.ValidateAsync(
                 new ValidationRequest { Username = username, Password = f["password"], CancellationToken = ct });
             if (!result.IsSuccess || result.Account == null || result.PasswordCredentialId == null)
             {

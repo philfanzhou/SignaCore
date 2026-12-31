@@ -16,22 +16,6 @@ using SignaCore.Domain.Validators;
 namespace SignaCore.Host.Services;
 
 /// <summary>
-/// Missing and historical rows have no interactive outcome. The controller returns invalid_grant
-/// without running a second grant handler or modifying historical state.
-/// </summary>
-public sealed class InteractiveRefreshDispatch
-{
-    public bool Handled { get; private init; }
-
-    public InteractiveRefreshRotationOutcome? Outcome { get; private init; }
-
-    public static InteractiveRefreshDispatch NotInteractive { get; } = new() { Handled = false };
-
-    public static InteractiveRefreshDispatch From(InteractiveRefreshRotationOutcome outcome) =>
-        new() { Handled = true, Outcome = outcome };
-}
-
-/// <summary>
 /// The one outcome shape of the interactive refresh branch: the HTTP status, the RFC 6749 error
 /// code, the fixed English description, the closed-set metric reason, and — only on success —
 /// the <c>PS-15</c> response members.
@@ -114,8 +98,7 @@ public sealed class InteractiveRefreshRotationOutcome
 /// removal revoke the family atomically inside the rejecting transaction (<c>EV-32</c>); every
 /// other rejection — wrong client, corrupt marker or binding, an explicitly revoked or expired
 /// member, an inactive account or application — fails closed with the same generic
-/// <c>invalid_grant</c> and zero writes (<c>SC-18</c>). Legacy rows never enter this service
-/// (<c>EV-33</c>); the dispatch keeps their wire behavior byte for byte.
+/// <c>invalid_grant</c> and zero writes (<c>SC-18</c>).
 /// </summary>
 /// <remarks>
 /// Same transaction shape as <see cref="AuthorizationCodeRedemption"/>: the explicit
@@ -175,7 +158,7 @@ public sealed class InteractiveRefreshRotation(
     /// The caller's token was cancelled; every write rolled back and no error body was produced
     /// (<c>EV-18</c>).
     /// </exception>
-    public async Task<InteractiveRefreshDispatch> RotateAsync(
+    public async Task<InteractiveRefreshRotationOutcome> RotateAsync(
         AppRegistrationEntity app,
         IFormCollection form,
         bool clientCredentialMixPresent,
@@ -187,10 +170,10 @@ public sealed class InteractiveRefreshRotation(
         ArgumentNullException.ThrowIfNull(form);
 
         var stopwatch = Stopwatch.StartNew();
-        InteractiveRefreshDispatch dispatch;
+        InteractiveRefreshRotationOutcome outcome;
         try
         {
-            dispatch = await RotateCoreAsync(
+            outcome = await RotateCoreAsync(
                 app, form, clientCredentialMixPresent, clientIp, correlationId, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -205,32 +188,29 @@ public sealed class InteractiveRefreshRotation(
                 "Interactive refresh rotation failed before commit: AppId={AppId}, CorrelationId={CorrelationId}",
                 LogValueSanitizer.Sanitize(app.AppId),
                 LogValueSanitizer.Sanitize(correlationId));
-            dispatch = InteractiveRefreshDispatch.From(InteractiveRefreshRotationOutcome.Failure(
+            outcome = InteractiveRefreshRotationOutcome.Failure(
                 StatusCodes.Status500InternalServerError,
                 OAuthErrorCodes.ServerError,
                 ServerErrorDescription,
-                "server_error"));
+                "server_error");
         }
 
         stopwatch.Stop();
-        if (dispatch.Handled && dispatch.Outcome is { } outcome)
+        if (outcome.IsSuccess)
         {
-            if (outcome.IsSuccess)
-            {
-                authMetrics.RecordLoginSuccess(GrantType);
-            }
-            else
-            {
-                authMetrics.RecordLoginFailure(GrantType, outcome.FailureReason!);
-            }
-
-            authMetrics.RecordLoginDuration(stopwatch.Elapsed.TotalMilliseconds, GrantType);
+            authMetrics.RecordLoginSuccess(GrantType);
+        }
+        else
+        {
+            authMetrics.RecordLoginFailure(GrantType, outcome.FailureReason!);
         }
 
-        return dispatch;
+        authMetrics.RecordLoginDuration(stopwatch.Elapsed.TotalMilliseconds, GrantType);
+
+        return outcome;
     }
 
-    private async Task<InteractiveRefreshDispatch> RotateCoreAsync(
+    private async Task<InteractiveRefreshRotationOutcome> RotateCoreAsync(
         AppRegistrationEntity app,
         IFormCollection form,
         bool clientCredentialMixPresent,
@@ -242,11 +222,11 @@ public sealed class InteractiveRefreshRotation(
         if (!TokenRequestForm.TryReadSingleValue(form, "refresh_token", out var refreshToken)
             || !IsRefreshTokenShape(refreshToken))
         {
-            return InteractiveRefreshDispatch.From(InteractiveRefreshRotationOutcome.Failure(
+            return InteractiveRefreshRotationOutcome.Failure(
                 StatusCodes.Status400BadRequest,
                 OAuthErrorCodes.InvalidRequest,
                 MalformedRequestDescription,
-                "invalid_request"));
+                "invalid_request");
         }
 
         // One captured instant for every comparison and write of this rotation (PS-22).
@@ -254,50 +234,31 @@ public sealed class InteractiveRefreshRotation(
 
         // A digest lookup alone never authorizes rotation.
         var member = await refreshTokens.GetByTokenValueAsync(refreshToken, cancellationToken);
+
         if (member is null)
         {
-            return app.ClientType == OidcClientType.Public
-                ? InteractiveRefreshDispatch.From(InvalidGrant())
-                : InteractiveRefreshDispatch.NotInteractive;
-        }
-
-        var marker = RefreshTokenFamilyStore.ClassifyMarker(member);
-        if (marker == RefreshMemberMarker.Legacy)
-        {
-            return app.ClientType == OidcClientType.Public
-                ? InteractiveRefreshDispatch.From(InvalidGrant())
-                : InteractiveRefreshDispatch.NotInteractive;
-        }
-
-        if (marker == RefreshMemberMarker.Partial)
-        {
-            // Corrupt state no writer of either kind can produce: fail closed with the generic
-            // answer and zero side effects, keeping the detail in a non-secret log line only.
-            logger.LogWarning(
-                "Refresh token rejected: a partially marked refresh_tokens row was presented, MemberId={MemberId}",
-                member.Id);
-            return InteractiveRefreshDispatch.From(InvalidGrant());
+            return InvalidGrant();
         }
 
         // IN-20: the interactive branch refuses the Basic-plus-form credential mix the handler
         // itself would have accepted.
         if (clientCredentialMixPresent)
         {
-            return InteractiveRefreshDispatch.From(InteractiveRefreshRotationOutcome.Failure(
+            return InteractiveRefreshRotationOutcome.Failure(
                 StatusCodes.Status401Unauthorized,
                 OAuthErrorCodes.InvalidClient,
                 MixedClientCredentialsDescription,
-                "invalid_client"));
+                "invalid_client");
         }
 
         // IN-27: the family snapshot is authoritative and can never be narrowed or replaced.
         if (form.ContainsKey("scope"))
         {
-            return InteractiveRefreshDispatch.From(InteractiveRefreshRotationOutcome.Failure(
+            return InteractiveRefreshRotationOutcome.Failure(
                 StatusCodes.Status400BadRequest,
                 OAuthErrorCodes.InvalidRequest,
                 ScopeNotAcceptedDescription,
-                "invalid_request"));
+                "invalid_request");
         }
 
         // The non-authoritative prechecks over stable, immutable facts keep doomed requests out
@@ -308,20 +269,20 @@ public sealed class InteractiveRefreshRotation(
             logger.LogWarning(
                 "Interactive refresh rejected: the presented member belongs to another client, MemberId={MemberId}",
                 member.Id);
-            return InteractiveRefreshDispatch.From(InvalidGrant());
+            return InvalidGrant();
         }
 
         // Committed consumption is immutable and outranks every other observation (EV-31); a
         // revoked or expired member never manufactures reuse or a write (EV-32).
         if (member.ConsumedAt is not null)
         {
-            return InteractiveRefreshDispatch.From(await ExecuteRotationTransactionAsync(
-                app, member, signingKey: null, enrichment: [], now, clientIp, correlationId, cancellationToken));
+            return await ExecuteRotationTransactionAsync(
+                app, member, signingKey: null, enrichment: [], now, clientIp, correlationId, cancellationToken);
         }
 
         if (member.IsRevoked || now >= member.ExpiresAt)
         {
-            return InteractiveRefreshDispatch.From(InvalidGrant());
+            return InvalidGrant();
         }
 
         // A non-authoritative account precheck; the locked rows re-supply the authoritative
@@ -329,7 +290,7 @@ public sealed class InteractiveRefreshRotation(
         var account = await accounts.GetByIdAsync(member.AccountId, cancellationToken);
         if (account is null || !account.IsActive)
         {
-            return InteractiveRefreshDispatch.From(InvalidGrant());
+            return InvalidGrant();
         }
 
         // The refreshed access token carries the application's callback claims under the same
@@ -341,7 +302,7 @@ public sealed class InteractiveRefreshRotation(
         await keyManager.EnsureSigningKeyAsync(cancellationToken);
         var signingKey = keyManager.GetCurrentKey();
 
-        return InteractiveRefreshDispatch.From(await ExecuteRotationTransactionAsync(
+        return await ExecuteRotationTransactionAsync(
             app,
             member,
             signingKey,
@@ -349,7 +310,7 @@ public sealed class InteractiveRefreshRotation(
             now,
             clientIp,
             correlationId,
-            cancellationToken));
+            cancellationToken);
     }
 
     /// <summary>
@@ -411,7 +372,7 @@ public sealed class InteractiveRefreshRotation(
         // committed child instead of minting a second one.
         var childId = Guid.NewGuid();
         var childToken = RefreshTokenFamilyStore.GenerateRefreshToken();
-        var legacyChildDigest = RefreshTokenDigest.Compute(childToken);
+        var confidentialChildDigest = RefreshTokenDigest.Compute(childToken);
         var publicChildDigest = RefreshTokenDigest.ComputePublic(childToken);
 
         return await dbContext.ExecuteTransactionalAsync(async (transaction, operationToken) =>
@@ -424,7 +385,7 @@ public sealed class InteractiveRefreshRotation(
             // wait for this commit and then revoke the child. Taking it after the root would close
             // a cycle with their revocation of the root row.
             var lockedSession = await identitySessions.LockAsync(
-                member.IdentitySessionId!.Value, operationToken);
+                member.IdentitySessionId, operationToken);
             var currentApplication = await applications.ReadPolicyForFamilyWriteAsync(
                 app.Id, operationToken);
             var lockedRoot = await refreshTokens.LockByIdAsync(member.FamilyId, operationToken);
@@ -439,9 +400,7 @@ public sealed class InteractiveRefreshRotation(
             if (lockedRoot is null
                 || lockedMember is null
                 || !string.Equals(lockedMember.AppId, app.AppId, StringComparison.Ordinal)
-                || RefreshTokenFamilyStore.ClassifyMarker(lockedMember) != RefreshMemberMarker.Interactive
                 || lockedRoot.Id != lockedRoot.FamilyId
-                || RefreshTokenFamilyStore.ClassifyMarker(lockedRoot) != RefreshMemberMarker.Interactive
                 || lockedMember.FamilyId != lockedRoot.Id
                 || !HasConsistentFamilyBindings(lockedRoot, lockedMember)
                 || (lockedMember.ParentId is Guid parentId
@@ -473,7 +432,7 @@ public sealed class InteractiveRefreshRotation(
             // Public family that still uses the original sha256: namespace.
             var childDigest = RefreshTokenDigest.IsPublicDigest(lockedRoot.TokenValue)
                 ? publicChildDigest
-                : legacyChildDigest;
+                : confidentialChildDigest;
 
             // The current application policy, read under its shared lock above, is evaluated under
             // the same captured instant after the EV-31 reuse check; the capability rejections
@@ -489,7 +448,7 @@ public sealed class InteractiveRefreshRotation(
                         || currentApplication.IdentitySessionMaxAgeSeconds is not int maxAgeSeconds
                         || maxAgeSeconds < 1
                         || maxAgeSeconds > IdentityConstants.MaxIdentitySessionAgeSeconds
-                        || !OidcScopeValidator.ParseCanonical(lockedMember.Scope!)
+                        || !OidcScopeValidator.ParseCanonical(lockedMember.Scope)
                             .Contains(OidcScopeValidator.OfflineAccess)
                         || currentApplication.CallbackExpiresAt is DateTimeOffset expiry && expiry < now
                     : !currentApplication.AllowRefreshToken))
@@ -546,7 +505,7 @@ public sealed class InteractiveRefreshRotation(
                     operationToken);
             }
 
-            if (!IsScopeStillAllowed(lockedMember.Scope!, currentApplication.AllowedScopes))
+            if (!IsScopeStillAllowed(lockedMember.Scope, currentApplication.AllowedScopes))
             {
                 return await CommitFamilyRevocationAsync(
                     lockedRoot.Id,
@@ -579,7 +538,7 @@ public sealed class InteractiveRefreshRotation(
                         app.AppId,
                         lockedSession.Id,
                         lockedSession.AuthMethod,
-                        lockedMember.Scope!,
+                        lockedMember.Scope,
                         displayName,
                         lockedAccount.Nickname,
                         enrichment,
@@ -602,9 +561,9 @@ public sealed class InteractiveRefreshRotation(
                         app.AppId,
                         lockedSession.Id,
                         lockedSession.AuthMethod,
-                        lockedMember.Scope!,
+                        lockedMember.Scope,
                         Nonce: null,
-                        lockedMember.AuthTime!.Value,
+                        lockedMember.AuthTime,
                         passwordUsername,
                         lockedAccount.Nickname,
                         currentApplication.ClientType,
@@ -638,7 +597,7 @@ public sealed class InteractiveRefreshRotation(
                         issuedIdToken.IdToken,
                         childToken,
                         issued.ExpiresAt.ToUnixTimeSeconds() - now.ToUnixTimeSeconds(),
-                        lockedMember.Scope!);
+                        lockedMember.Scope);
                 }
 
                 return await CommitReuseDisposalAsync(
@@ -655,8 +614,8 @@ public sealed class InteractiveRefreshRotation(
                     lockedAccount.Id,
                     app.AppId,
                     lockedSession.Id,
-                    lockedMember.Scope!,
-                    lockedMember.AuthTime!.Value,
+                    lockedMember.Scope,
+                    lockedMember.AuthTime,
                     lockedMember.ExpiresAt,
                     childDigest),
                 now,
@@ -675,7 +634,7 @@ public sealed class InteractiveRefreshRotation(
                 issuedIdToken.IdToken,
                 childToken,
                 issued.ExpiresAt.ToUnixTimeSeconds() - now.ToUnixTimeSeconds(),
-                lockedMember.Scope!);
+                lockedMember.Scope);
         }, cancellationToken);
     }
 

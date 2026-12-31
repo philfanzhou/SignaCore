@@ -189,86 +189,6 @@ public sealed class RepositoryCancellationTests
     }
 
     [Fact]
-    public async Task RefreshTokenRepository_PreCanceledRevoke_DoesNotRevokeToken()
-    {
-        await using var database = await TestDatabase.CreateAsync();
-        const string presentedToken = "repository-cancellation-revoke-token";
-        var source = await SeedRefreshTokenAsync(database.Context, presentedToken);
-        var repository = new RefreshTokenRepository(database.Context);
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            async () => await repository.TryRevokeAsync(presentedToken, CanceledToken));
-
-        var stored = await database.Context.RefreshTokens.AsNoTracking()
-            .SingleAsync(
-                token => token.Id == source.Id,
-                TestContext.Current.CancellationToken);
-        Assert.False(stored.IsRevoked);
-    }
-
-    [Fact]
-    public async Task RefreshTokenRepository_PreCanceledAmbientRotation_DoesNotRotateToken()
-    {
-        await using var database = await TestDatabase.CreateAsync();
-        const string presentedToken = "repository-cancellation-ambient-rotation-token";
-        var source = await SeedRefreshTokenAsync(database.Context, presentedToken);
-        var replacement = CreateRefreshToken(source.AccountId, "unused-ambient-replacement-token");
-        var repository = new RefreshTokenRepository(database.Context);
-        await using var transaction = await database.Context.Database.BeginTransactionAsync(
-            TestContext.Current.CancellationToken);
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            async () => await repository.TryRotateAsync(
-                presentedToken,
-                replacement,
-                CanceledToken));
-
-        Assert.Equal(EntityState.Detached, database.Context.Entry(replacement).State);
-        var storedSource = await database.Context.RefreshTokens.AsNoTracking()
-            .SingleAsync(
-                token => token.Id == source.Id,
-                TestContext.Current.CancellationToken);
-        Assert.False(storedSource.IsRevoked);
-        Assert.False(await database.Context.RefreshTokens.AsNoTracking()
-            .AnyAsync(
-                token => token.Id == replacement.Id,
-                TestContext.Current.CancellationToken));
-    }
-
-    [Fact]
-    public async Task RefreshTokenRepository_CanceledBeforeCommit_RollsBackSourceAndReplacement()
-    {
-        using var cancellationSource = new CancellationTokenSource();
-        var interceptor = new CancelBeforeCommitInterceptor(cancellationSource);
-        await using var database = await TestDatabase.CreateAsync(interceptor);
-        const string presentedToken = "repository-cancellation-rotate-token";
-        var source = await SeedRefreshTokenAsync(database.Context, presentedToken);
-        var replacement = CreateRefreshToken(source.AccountId, "unused-replacement-token");
-        var repository = new RefreshTokenRepository(database.Context);
-        interceptor.Arm();
-        Assert.False(cancellationSource.IsCancellationRequested);
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            async () => await repository.TryRotateAsync(
-                presentedToken,
-                replacement,
-                cancellationSource.Token));
-
-        Assert.True(cancellationSource.IsCancellationRequested);
-        Assert.Equal(1, interceptor.CanceledCommits);
-        await using var assertionContext = database.CreateContext();
-        var storedSource = await assertionContext.RefreshTokens.AsNoTracking()
-            .SingleAsync(
-                token => token.Id == source.Id,
-                TestContext.Current.CancellationToken);
-        Assert.False(storedSource.IsRevoked);
-        Assert.False(await assertionContext.RefreshTokens.AsNoTracking()
-            .AnyAsync(
-                token => token.Id == replacement.Id,
-                TestContext.Current.CancellationToken));
-    }
-
-    [Fact]
     public async Task SecurityKeyRepository_PreCanceledDeactivation_DoesNotDeactivateKey()
     {
         await using var database = await TestDatabase.CreateAsync();
@@ -335,36 +255,6 @@ public sealed class RepositoryCancellationTests
         CreatedAt = DateTimeOffset.UtcNow
     };
 
-    private static async Task<RefreshTokenEntity> SeedRefreshTokenAsync(
-        IdentityDbContext context,
-        string tokenValue)
-    {
-        var account = CreateAccount();
-        var token = CreateRefreshToken(account.Id, tokenValue);
-        token.TokenValue = RefreshTokenDigest.Compute(token.TokenValue);
-        context.Accounts.Add(account);
-        context.RefreshTokens.Add(token);
-        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
-        context.ChangeTracker.Clear();
-        return token;
-    }
-
-    private static RefreshTokenEntity CreateRefreshToken(Guid accountId, string tokenValue)
-    {
-        var id = Guid.NewGuid();
-        return new RefreshTokenEntity
-        {
-            Id = id,
-            // PS-07: a directly seeded legacy row is the singleton root of its own family.
-            FamilyId = id,
-            AccountId = accountId,
-            TokenValue = tokenValue,
-            AppId = "repository-cancellation-app",
-            CreatedAt = DateTimeOffset.UtcNow,
-            ExpiresAt = DateTimeOffset.UtcNow.AddDays(1)
-        };
-    }
-
     private sealed class TestDatabase : IAsyncDisposable
     {
         private readonly SqliteConnection _connection;
@@ -405,44 +295,6 @@ public sealed class RepositoryCancellationTests
         {
             await Context.DisposeAsync();
             await _connection.DisposeAsync();
-        }
-    }
-
-    private sealed class CancelBeforeCommitInterceptor : DbTransactionInterceptor
-    {
-        private readonly CancellationTokenSource _cancellationSource;
-        private bool _armed;
-
-        public CancelBeforeCommitInterceptor(CancellationTokenSource cancellationSource)
-        {
-            _cancellationSource = cancellationSource;
-        }
-
-        public int CanceledCommits { get; private set; }
-
-        public void Arm()
-        {
-            _armed = true;
-        }
-
-        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
-            DbTransaction transaction,
-            TransactionEventData eventData,
-            InterceptionResult result,
-            CancellationToken cancellationToken = default)
-        {
-            if (_armed)
-            {
-                _armed = false;
-                CanceledCommits++;
-                _cancellationSource.Cancel();
-            }
-
-            return base.TransactionCommittingAsync(
-                transaction,
-                eventData,
-                result,
-                cancellationToken);
         }
     }
 }

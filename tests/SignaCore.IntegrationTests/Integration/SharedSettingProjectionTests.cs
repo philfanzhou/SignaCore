@@ -37,7 +37,8 @@ public sealed class SharedSettingProjectionTests : IClassFixture<IdentityServerF
         var service = _fixture.Services.GetRequiredService<ServiceSettingQueryService>();
         var definitions = service.GetDefinitions();
 
-        Assert.Equal(48, definitions.Count);
+        Assert.Equal(47, definitions.Count);
+        Assert.DoesNotContain(definitions, item => item.Key == "refresh_token.expiration_days");
         Assert.Equal(
             definitions.Select(definition => definition.Key).Order(StringComparer.Ordinal),
             definitions.Select(definition => definition.Key));

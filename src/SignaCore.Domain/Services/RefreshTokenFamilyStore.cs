@@ -96,19 +96,6 @@ public sealed record RefreshFamilyRootCreation(
     DateTimeOffset ExpiresAt);
 
 /// <summary>
-/// The marker classification of one digest-matched <c>refresh_tokens</c> row (<c>PS-06</c>/
-/// <c>PS-07</c>): the complete interactive marker (session, canonical scope, auth time all
-/// present), the all-null legacy marker, or anything in between — a partial marker no writer of
-/// either kind can produce, which the caller must treat as corrupt state.
-/// </summary>
-public enum RefreshMemberMarker
-{
-    Interactive,
-    Legacy,
-    Partial
-}
-
-/// <summary>
 /// The validated server-side inputs of one interactive family child (<c>EV-29</c>): the presented
 /// member being consumed, the root it belongs to, and the byte-for-byte copies of the root's
 /// account/client/session/scope/auth-time bindings and family deadline. The child id and digest
@@ -211,7 +198,7 @@ public interface IRefreshTokenFamilyStore
     /// <summary>
     /// Revokes every unrevoked interactive refresh family of one account (<c>EV-08</c>): the
     /// account-disable transaction's family disposal, a conditional update over interactive rows
-    /// only — legacy rows are structurally out of reach (<c>PS-07</c>). Returns the number of
+    /// only. Returns the number of
     /// members this call revoked.
     /// </summary>
     Task<int> RevokeByAccountAsync(
@@ -475,25 +462,6 @@ public sealed class RefreshTokenFamilyStore(
     {
         cancellationToken.ThrowIfCancellationRequested();
         return refreshTokens.RemoveInteractiveFamiliesAsync(now, cancellationToken);
-    }
-
-    /// <summary>
-    /// The marker classification of one digest-matched row (<c>PS-06</c>/<c>PS-07</c>): the
-    /// complete interactive marker, the all-null legacy marker, or the partial marker no writer
-    /// of either kind can produce, which the caller must fail closed on as corrupt state.
-    /// </summary>
-    public static RefreshMemberMarker ClassifyMarker(RefreshTokenEntity row)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        var interactiveMarker = row.IdentitySessionId is not null
-            && row.Scope is not null
-            && row.AuthTime is not null;
-        var legacyMarker = row.IdentitySessionId is null
-            && row.Scope is null
-            && row.AuthTime is null;
-        return interactiveMarker ? RefreshMemberMarker.Interactive
-            : legacyMarker ? RefreshMemberMarker.Legacy
-            : RefreshMemberMarker.Partial;
     }
 
     /// <summary>

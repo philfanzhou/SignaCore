@@ -164,10 +164,10 @@ export function useAdminAppAccess(selectedApp: Ref<AdminApp | null>) {
       return notify("请输入来源 App ID");
     const app = selectedApp.value;
     await confirmDangerAction(
-      "添加信任后，可使用来源应用签发的有效刷新令牌为同一账号创建当前应用会话，仍须通过账号状态、令牌来源和当前应用登录许可等检查。业务权限由当前应用的回调和授权规则决定。",
-      "添加跨应用刷新信任",
+      "添加后仍需单独批准委托并配置委托策略。该操作不会授予登录或跨应用刷新权限。",
+      "添加访问令牌委托信任",
       "确认添加",
-      "添加跨应用刷新信任失败",
+      "添加访问令牌委托信任失败",
       async () => {
         await adminClient.addExchangeTrust(
           app.appId,
@@ -175,7 +175,7 @@ export function useAdminAppAccess(selectedApp: Ref<AdminApp | null>) {
         );
         trustSourceAppId.value = "";
         appTrusts.value = await adminClient.getExchangeTrusts(app.appId);
-        notify("跨应用刷新信任已添加");
+        notify("访问令牌委托信任已添加");
       },
     );
   }
@@ -184,14 +184,14 @@ export function useAdminAppAccess(selectedApp: Ref<AdminApp | null>) {
     if (!selectedApp.value) return;
     const app = selectedApp.value;
     await confirmDangerAction(
-      "撤销后不再接受该来源应用的刷新令牌，但通过该信任已创建的当前应用会话不会因此结束。",
-      "撤销跨应用刷新信任",
+      "撤销后，该来源应用将无法再通过这条信任申请访问令牌委托。",
+      "撤销访问令牌委托信任",
       "撤销",
-      "撤销跨应用刷新信任失败",
+      "撤销访问令牌委托信任失败",
       async () => {
         await adminClient.removeExchangeTrust(app.appId, trust.sourceAppId);
         appTrusts.value = await adminClient.getExchangeTrusts(app.appId);
-        notify("跨应用刷新信任已撤销");
+        notify("访问令牌委托信任已撤销");
       },
     );
   }

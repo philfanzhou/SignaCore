@@ -70,7 +70,7 @@ public sealed class IdentityProviderTests : IAsyncDisposable
 
         return new IdentityProvider(
             _credentials,
-            new ValidatorFactory([validator], NullLogger<ValidatorFactory>.Instance),
+            validator,
             new AdminIdentityOptions { Username = adminUsername },
             new AdminLoginStateRecorder(
                 new LoginAttemptRepository(_context),

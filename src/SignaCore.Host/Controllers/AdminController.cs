@@ -1,4 +1,3 @@
-using System.Linq.Expressions;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -38,23 +37,13 @@ public class AdminController : ControllerBase
     }
 
     /// <summary>
-    /// Deactivates one application access row and revokes the refresh tokens it issued inside a
-    /// single retryable transaction, so the access flag, the revocations and the audit entry commit
-    /// or roll back together.
+    /// Deactivates access and writes the audit together. SMS families recheck admission on use.
     /// </summary>
-    /// <remarks>
-    /// The tokens are revoked with a conditional set-based update instead of tracked per-row
-    /// updates: <c>CleanupWorker</c> concurrently deletes expired-or-revoked rows, so a row loaded
-    /// here can be gone by the time the change is saved, which would fail the whole request with a
-    /// concurrency exception instead of skipping the row. The access row is reloaded inside the
-    /// transaction because a retry restarts from a cleared change tracker.
-    /// </remarks>
     /// <returns><c>false</c> when the access row no longer exists; the caller reports that as 404.</returns>
     private static async Task<bool> RevokeAppAccessAsync<TAccess>(
         IdentityDbContext dbContext,
         Guid accessId,
         Action<TAccess> deactivate,
-        Expression<Func<RefreshTokenEntity, bool>> issuedTokens,
         Func<CancellationToken, Task> stageAuditAsync,
         CancellationToken cancellationToken)
         where TAccess : class
@@ -71,10 +60,6 @@ public class AdminController : ControllerBase
             }
 
             deactivate(access);
-            await dbContext.RefreshTokens
-                .Where(issuedTokens)
-                .ExecuteUpdateAsync(
-                    setters => setters.SetProperty(token => token.IsRevoked, true), operationCancellationToken);
             await stageAuditAsync(operationCancellationToken);
             await dbContext.SaveChangesAsync(operationCancellationToken);
             await transaction.CommitAsync(operationCancellationToken);
@@ -719,7 +704,7 @@ public class AdminController : ControllerBase
 
         // A provider profile is only needed to *send* codes. A deployment may enable SMS login without
         // one and admit the phones on the bypass allow-list, so only an unknown key is rejected here;
-        // POST /api/auth/sms-code reports the missing provider when a code is actually requested.
+        // SMS delivery reports the missing provider when a code is actually requested.
         var profileKey = string.IsNullOrWhiteSpace(request.ProfileKey) ? null : request.ProfileKey.Trim();
         if (profileKey != null && !options.Profiles.ContainsKey(profileKey))
             return BadRequest(new ErrorResponse("Unknown SMS provider profile."));
@@ -819,7 +804,6 @@ public class AdminController : ControllerBase
             dbContext,
             access.Id,
             item => item.IsActive = false,
-            token => token.AppId == app.AppId && token.SmsUserLoginId == loginId && !token.IsRevoked,
             async operationCancellationToken => await AuditAdminAsync(
                 auditWriter,
                 "app_sms_user_revoked",
@@ -1283,10 +1267,7 @@ public class AdminController : ControllerBase
         canonicalScopes.Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>
-    /// GET /api/admin/apps/{appId}/exchange-trusts — lists the source applications whose refresh
-    /// tokens this application accepts. Trust edges are directed: this endpoint lists sources;
-    /// the reverse direction is not implied. See
-    /// docs/adr/0003-cross-application-refresh-grant.md.
+    /// GET /api/admin/apps/{appId}/exchange-trusts — lists directed sources for delegation.
     /// </summary>
     [HttpGet("apps/{appId}/exchange-trusts")]
     [Authorize(Policy = "AdminSession")]
@@ -1309,12 +1290,7 @@ public class AdminController : ControllerBase
     }
 
     /// <summary>
-    /// POST /api/admin/apps/{appId}/exchange-trusts — allows this application to accept refresh
-    /// tokens issued by a source application. Adding this edge means anyone holding a refresh token
-    /// from the source application can exchange it for a session in this application for the same
-    /// account. If this application is more privileged than the source, its callback and
-    /// authorization rules must enforce the difference rather than assuming this edge does not
-    /// exist.
+    /// POST /api/admin/apps/{appId}/exchange-trusts — registers a source. Delegation requires separate approval.
     /// </summary>
     [HttpPost("apps/{appId}/exchange-trusts")]
     [Authorize(Policy = "AdminSession")]
@@ -1346,7 +1322,7 @@ public class AdminController : ControllerBase
             "app_exchange_trust_added",
             "AppRegistration",
             appId,
-            $"Application now accepts refresh tokens issued to {sourceApp.AppId}",
+            $"Registered delegation source {sourceApp.AppId}",
             cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return Ok(new AdminExchangeTrustResponse(
@@ -1462,8 +1438,6 @@ public class AdminController : ControllerBase
 
     /// <summary>
     /// DELETE /api/admin/apps/{appId}/exchange-trusts/{sourceAppId} — revokes a trust edge.
-    /// Sessions already exchanged through the edge do not end: they are bound to this application
-    /// and its admission records, and must be terminated through application revocation.
     /// </summary>
     [HttpDelete("apps/{appId}/exchange-trusts/{sourceAppId}")]
     [Authorize(Policy = "AdminSession")]
@@ -1491,7 +1465,7 @@ public class AdminController : ControllerBase
             "app_exchange_trust_removed",
             "AppRegistration",
             appId,
-            $"Application no longer accepts refresh tokens issued to {sourceApp.AppId}",
+            $"Removed delegation source {sourceApp.AppId}",
             cancellationToken);
         try
         {
@@ -1593,7 +1567,6 @@ public class AdminController : ControllerBase
             dbContext,
             access.Id,
             item => item.IsActive = false,
-            token => token.AppId == app.AppId && token.WechatUserLoginId == loginId && !token.IsRevoked,
             async operationCancellationToken => await AuditAdminAsync(
                 auditWriter,
                 "app_wechat_user_revoked",
@@ -1800,7 +1773,6 @@ public class AdminController : ControllerBase
             dbContext,
             access.Id,
             item => item.IsActive = false,
-            token => token.AppId == app.AppId && token.LdapCredentialId == credentialId && !token.IsRevoked,
             async operationCancellationToken => await AuditAdminAsync(
                 auditWriter,
                 "app_ldap_user_revoked",

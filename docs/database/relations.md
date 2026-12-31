@@ -6,7 +6,7 @@ accounts
   +-- user_logins --< app_sms_accesses >-- app_registrations
   |             --< app_wechat_accesses >-- app_registrations
   +-- ldap_credentials --< app_ldap_accesses >-- app_registrations
-  +-- refresh_tokens (also bound to app_id and optional login source; restrictive family_id/parent_id self-references and a restrictive identity_sessions reference)
+  +-- refresh_tokens (also bound to app_id and identity session; restrictive family_id/parent_id self-references and a restrictive identity_sessions reference)
   +-- login_histories
   +-- identity_sessions (browser identity authority; also restrictively references exactly one of password_credentials or an SMS user_logins row)
   +-- authorization_codes (also restrictively references identity_sessions, app_registrations, and the refresh_tokens family root)
@@ -17,7 +17,7 @@ app_registrations
   +-- authorization_requests (login continuations; restrictive reference, no cascade)
   +-- claims callback and login-policy settings
   +-- disabled-by-default interactive OIDC policy
-  +-- app_exchange_trusts >-- app_registrations (directed: target accepts source's refresh tokens)
+  +-- app_exchange_trusts >-- app_registrations (directed: access-token delegation)
 
 security_keys and login_attempts are security-owned supporting tables; audit_logs is a retained
 legacy table (pre-switch history only, no longer written); shared-table action audits live in
@@ -48,10 +48,6 @@ removes. Cleanup removes rows only by retention: the authorization-code segment 
 session segment in the same round, and the session cleanup skips sessions still referenced by
 retained code rows. Nothing references `authorization_codes`.
 
-The `refresh_tokens` family references are restrictive and never cascade: `family_id` and
-`parent_id` reference this table's `id` (a legacy row is the singleton root of its own family, so
-its self-reference is deleted with the row itself), `identity_session_id` references
-`identity_sessions`, and the unique `parent_id` index gives an interactive parent at most one
-child. Deleting a referenced root, parent, or session fails; legacy cleanup deletes only legacy
-rows and interactive family cleanup is child-first (see
-[Persistence](../oidc/Persistence.md) "Retention and cleanup").
+The `refresh_tokens` root, parent and identity session references are restrictive.
+Each parent has at most one child. Cleanup removes whole expired families child first
+after retained codes release the root. See [refresh_tokens](./tables/refresh_tokens.md).

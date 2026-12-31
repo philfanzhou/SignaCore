@@ -9,7 +9,7 @@ for candidate-specific limits and production acceptance gates.
 | Table | Purpose |
 | --- | --- |
 | [accounts](./tables/accounts.md) | Canonical user account state. |
-| [app_exchange_trusts](./tables/app_exchange_trusts.md) | Directed trust edges allowing a refresh token to be exchanged across applications. |
+| [app_exchange_trusts](./tables/app_exchange_trusts.md) | Directed registrations for access-token delegation. |
 | [app_registrations](./tables/app_registrations.md) | Registered client applications and their authentication policies. |
 | [app_redirect_uris](./tables/app_redirect_uris.md) | Canonical interactive OIDC redirect and post-logout registrations. |
 | [audit_logs](./tables/audit_logs.md) | Retained legacy audit table kept as-is for pre-switch history rows; new audit records are staged into the shared `service_audit_logs` table. |
@@ -21,7 +21,7 @@ for candidate-specific limits and production acceptance gates.
 | [login_histories](./tables/login_histories.md) | Successful and failed authentication event history. |
 | [otps](./tables/otps.md) | Application-scoped SMS one-time-password state and rate limiting. |
 | [password_credentials](./tables/password_credentials.md) | Local username/password bindings. |
-| [refresh_tokens](./tables/refresh_tokens.md) | Rotating, revocable refresh credentials bound to an account and application. |
+| [refresh_tokens](./tables/refresh_tokens.md) | Rotating, revocable refresh credentials bound to an account, application and identity session. |
 | [security_keys](./tables/security_keys.md) | RSA signing-key metadata and encrypted private parameters. |
 | [service_installations](./tables/service_installations.md) | Shared ServiceMantle installation state and one-time setup-code state (the runtime authority). |
 | [service_settings](./tables/service_settings.md) | Shared settings aggregate — the authoritative global application configuration, with secret values encrypted. |

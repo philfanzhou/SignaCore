@@ -29,8 +29,7 @@ namespace SignaCore.Tests.Host.Services;
 /// consumption, the one child with byte-for-byte root copies, the <c>PS-15</c> outcome with the
 /// nonce-free ID token), the <c>EV-31</c> reuse disposal (live descendants only, one id-only
 /// audit, session untouched), the <c>EV-32</c> family-revoking rejections and the no-write
-/// rejections, the dispatch classification (<c>EV-33</c> legacy fall-through, corrupt partial
-/// marker), and the <c>IN-20</c>/<c>IN-26</c>/<c>IN-27</c> input contract.
+/// rejections, missing credentials, and the <c>IN-20</c>/<c>IN-26</c>/<c>IN-27</c> input contract.
 /// </summary>
 public sealed class InteractiveRefreshRotationTests
 {
@@ -54,8 +53,7 @@ public sealed class InteractiveRefreshRotationTests
             CorrelationId,
             TestContext.Current.CancellationToken);
 
-        Assert.True(dispatch.Handled);
-        var outcome = dispatch.Outcome!;
+        var outcome = dispatch;
         Assert.True(outcome.IsSuccess);
         Assert.Equal(IdentityConstants.InteractiveAccessTokenLifetimeSeconds, outcome.ExpiresIn);
         Assert.Equal(CanonicalScope, outcome.Scope);
@@ -185,7 +183,7 @@ public sealed class InteractiveRefreshRotationTests
             CorrelationId,
             TestContext.Current.CancellationToken);
 
-        var outcome = dispatch.Outcome!;
+        var outcome = dispatch;
         Assert.False(outcome.IsSuccess);
         Assert.Equal(400, outcome.Status);
         Assert.Equal("invalid_grant", outcome.ErrorCode);
@@ -251,8 +249,7 @@ public sealed class InteractiveRefreshRotationTests
             CreateForm(root.Plaintext),
             clientCredentialMixPresent: false, clientIp: null, null, TestContext.Current.CancellationToken);
 
-        Assert.True(dispatch.Handled);
-        Assert.True(dispatch.Outcome!.IsSuccess);
+        Assert.True(dispatch.IsSuccess);
         var rows = await harness.Context.RefreshTokens.AsNoTracking()
             .Where(row => row.FamilyId == root.Id).ToListAsync(TestContext.Current.CancellationToken);
         Assert.All(rows, row => Assert.False(row.IsRevoked));
@@ -279,8 +276,7 @@ public sealed class InteractiveRefreshRotationTests
             CreateForm(root.Plaintext),
             clientCredentialMixPresent: false, clientIp: null, null, TestContext.Current.CancellationToken);
 
-        Assert.True(dispatch.Handled);
-        Assert.True(dispatch.Outcome!.IsSuccess);
+        Assert.True(dispatch.IsSuccess);
         var rows = await harness.Context.RefreshTokens.AsNoTracking()
             .Where(row => row.FamilyId == root.Id).ToListAsync(TestContext.Current.CancellationToken);
         Assert.All(rows, row => Assert.False(row.IsRevoked));
@@ -436,78 +432,17 @@ public sealed class InteractiveRefreshRotationTests
     }
 
     [Fact]
-    public async Task RotateAsync_ForALegacyOrMissingRow_DoesNotHandleTheRequest()
+    public async Task RotateAsync_ForMissingRow_RejectsWithoutSideEffects()
     {
         await using var harness = await CreateHarnessAsync();
         var seed = await SeedAsync(harness.Context);
-        var legacyId = Guid.NewGuid();
-        harness.Context.RefreshTokens.Add(new RefreshTokenEntity
-        {
-            Id = legacyId,
-            FamilyId = legacyId,
-            AccountId = seed.AccountId,
-            TokenValue = RefreshTokenDigest.Compute("rotation-legacy-token"),
-            CreatedAt = DateTimeOffset.UtcNow,
-            ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
-            AppId = ClientId
-        });
-        await harness.Context.SaveChangesAsync(TestContext.Current.CancellationToken);
-        harness.Context.ChangeTracker.Clear();
-
-        var legacy = await harness.Service.RotateAsync(
-            seed.Application,
-            CreateForm("rotation-legacy-token"),
-            clientCredentialMixPresent: false, clientIp: null, null, TestContext.Current.CancellationToken);
-        Assert.False(legacy.Handled);
-
         var missing = await harness.Service.RotateAsync(
             seed.Application,
             CreateForm("rotation-no-such-token"),
             clientCredentialMixPresent: false, clientIp: null, null, TestContext.Current.CancellationToken);
-        Assert.False(missing.Handled);
+        AssertInvalidGrantWithoutReuse(missing);
         Assert.Empty(await SharedAuditTable.ReadAsync(
             harness.Context, TestContext.Current.CancellationToken));
-    }
-
-    [Fact]
-    public async Task RotateAsync_ForAPartialMarker_FailsClosedWithoutSideEffects()
-    {
-        // CK_refresh_tokens_family_marker keeps a partial marker out of the database; this is
-        // the defense-in-depth branch, driven through a corrupt row shape from a fake lookup.
-        await using var harness = await CreateHarnessAsync();
-        var seed = await SeedAsync(harness.Context);
-        var corrupt = new RefreshTokenEntity
-        {
-            Id = Guid.NewGuid(),
-            FamilyId = Guid.NewGuid(),
-            AccountId = seed.AccountId,
-            TokenValue = RefreshTokenDigest.Compute("rotation-partial-token"),
-            CreatedAt = DateTimeOffset.UtcNow,
-            ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
-            AppId = ClientId,
-            IdentitySessionId = seed.SessionId,
-            Scope = null,
-            AuthTime = DateTimeOffset.UtcNow
-        };
-        var repository = new Mock<IRefreshTokenRepository>(MockBehavior.Strict);
-        repository.Setup(repo => repo.GetByTokenValueAsync("rotation-partial-token", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(corrupt);
-        var service = harness.BuildService(repository.Object);
-
-        var dispatch = await service.RotateAsync(
-            seed.Application,
-            CreateForm("rotation-partial-token"),
-            clientCredentialMixPresent: false, clientIp: null, null, TestContext.Current.CancellationToken);
-
-        Assert.True(dispatch.Handled);
-        Assert.False(dispatch.Outcome!.IsSuccess);
-        Assert.Equal("invalid_grant", dispatch.Outcome.ErrorCode);
-        repository.Verify(
-            repo => repo.GetByTokenValueAsync("rotation-partial-token", It.IsAny<CancellationToken>()),
-            Times.Once);
-        repository.VerifyNoOtherCalls();
-        Assert.Empty(await harness.Context.RefreshTokens.AsNoTracking()
-            .Where(row => row.IdentitySessionId != null).ToListAsync(TestContext.Current.CancellationToken));
     }
 
     [Theory]
@@ -530,9 +465,8 @@ public sealed class InteractiveRefreshRotationTests
             new FormCollection(fields),
             clientCredentialMixPresent: false, clientIp: null, null, TestContext.Current.CancellationToken);
 
-        Assert.True(dispatch.Handled);
-        Assert.Equal(400, dispatch.Outcome!.Status);
-        Assert.Equal("invalid_request", dispatch.Outcome.ErrorCode);
+        Assert.Equal(400, dispatch.Status);
+        Assert.Equal("invalid_request", dispatch.ErrorCode);
         Assert.Null((await GetMemberAsync(harness, root.Id)).ConsumedAt);
     }
 
@@ -551,9 +485,8 @@ public sealed class InteractiveRefreshRotationTests
             null,
             TestContext.Current.CancellationToken);
 
-        Assert.True(dispatch.Handled);
-        Assert.Equal(401, dispatch.Outcome!.Status);
-        Assert.Equal("invalid_client", dispatch.Outcome.ErrorCode);
+        Assert.Equal(401, dispatch.Status);
+        Assert.Equal("invalid_client", dispatch.ErrorCode);
         Assert.Null((await GetMemberAsync(harness, root.Id)).ConsumedAt);
     }
 
@@ -582,10 +515,9 @@ public sealed class InteractiveRefreshRotationTests
             new FormCollection(fields),
             clientCredentialMixPresent: false, clientIp: null, null, TestContext.Current.CancellationToken);
 
-        Assert.True(dispatch.Handled);
-        Assert.Equal(400, dispatch.Outcome!.Status);
-        Assert.Equal("invalid_request", dispatch.Outcome.ErrorCode);
-        Assert.Equal("A token request parameter is missing or malformed.", dispatch.Outcome.ErrorDescription);
+        Assert.Equal(400, dispatch.Status);
+        Assert.Equal("invalid_request", dispatch.ErrorCode);
+        Assert.Equal("A token request parameter is missing or malformed.", dispatch.ErrorDescription);
     }
 
     [Fact]
@@ -600,8 +532,7 @@ public sealed class InteractiveRefreshRotationTests
             CreateForm(overlong),
             clientCredentialMixPresent: false, clientIp: null, null, TestContext.Current.CancellationToken);
 
-        Assert.True(dispatch.Handled);
-        Assert.Equal("invalid_request", dispatch.Outcome!.ErrorCode);
+        Assert.Equal("invalid_request", dispatch.ErrorCode);
     }
 
     [Fact]
@@ -619,40 +550,7 @@ public sealed class InteractiveRefreshRotationTests
             }),
             clientCredentialMixPresent: false, clientIp: null, null, TestContext.Current.CancellationToken);
 
-        Assert.True(dispatch.Handled);
-        Assert.Equal("invalid_request", dispatch.Outcome!.ErrorCode);
-    }
-
-    /// <summary>
-    /// A 256-character legacy shape stays inside IN-26 and keeps the digest lookup — the dispatch
-    /// answers not-handled so the legacy grant owns it.
-    /// </summary>
-    [Fact]
-    public async Task RotateAsync_WithAMaximumLengthLegacyShape_StaysOnTheLegacyPath()
-    {
-        await using var harness = await CreateHarnessAsync();
-        var seed = await SeedAsync(harness.Context);
-        var legacyToken = new string('L', 256);
-        var legacyId = Guid.NewGuid();
-        harness.Context.RefreshTokens.Add(new RefreshTokenEntity
-        {
-            Id = legacyId,
-            FamilyId = legacyId,
-            AccountId = seed.AccountId,
-            TokenValue = RefreshTokenDigest.Compute(legacyToken),
-            CreatedAt = DateTimeOffset.UtcNow,
-            ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
-            AppId = ClientId
-        });
-        await harness.Context.SaveChangesAsync(TestContext.Current.CancellationToken);
-        harness.Context.ChangeTracker.Clear();
-
-        var dispatch = await harness.Service.RotateAsync(
-            seed.Application,
-            CreateForm(legacyToken),
-            clientCredentialMixPresent: false, clientIp: null, null, TestContext.Current.CancellationToken);
-
-        Assert.False(dispatch.Handled);
+        Assert.Equal("invalid_request", dispatch.ErrorCode);
     }
 
     [Fact]
@@ -720,13 +618,13 @@ public sealed class InteractiveRefreshRotationTests
             CorrelationId,
             TestContext.Current.CancellationToken);
 
-        Assert.True(dispatch.Outcome!.IsSuccess);
-        var accessToken = new JwtSecurityTokenHandler().ReadJwtToken(dispatch.Outcome.AccessToken);
+        Assert.True(dispatch.IsSuccess);
+        var accessToken = new JwtSecurityTokenHandler().ReadJwtToken(dispatch.AccessToken);
         Assert.Equal("fulfilment", accessToken.Claims.Single(claim => claim.Type == "department").Value);
         Assert.Equal(seed.AccountId.ToString(),
             accessToken.Claims.Single(claim => claim.Type == IdentityConstants.ClaimSubject).Value);
         // The ID token keeps its own closed claim policy.
-        var idToken = new JwtSecurityTokenHandler().ReadJwtToken(dispatch.Outcome.IdToken);
+        var idToken = new JwtSecurityTokenHandler().ReadJwtToken(dispatch.IdToken);
         Assert.DoesNotContain(idToken.Claims, claim => claim.Type == "department");
         callback.Verify(
             claims => claims.FetchExternalClaimsAsync(
@@ -758,8 +656,8 @@ public sealed class InteractiveRefreshRotationTests
             CorrelationId,
             TestContext.Current.CancellationToken);
 
-        Assert.True(dispatch.Outcome!.IsSuccess);
-        var accessToken = new JwtSecurityTokenHandler().ReadJwtToken(dispatch.Outcome.AccessToken);
+        Assert.True(dispatch.IsSuccess);
+        var accessToken = new JwtSecurityTokenHandler().ReadJwtToken(dispatch.AccessToken);
         Assert.DoesNotContain(accessToken.Claims, claim => claim.Type == "department");
     }
 
@@ -786,8 +684,8 @@ public sealed class InteractiveRefreshRotationTests
 
         // The failure costs the enrichment, never the rotation: the root is consumed and the
         // child carries the same closed claim set as before.
-        Assert.True(dispatch.Outcome!.IsSuccess);
-        var accessToken = new JwtSecurityTokenHandler().ReadJwtToken(dispatch.Outcome.AccessToken);
+        Assert.True(dispatch.IsSuccess);
+        var accessToken = new JwtSecurityTokenHandler().ReadJwtToken(dispatch.AccessToken);
         Assert.Equal(seed.AccountId.ToString(),
             accessToken.Claims.Single(claim => claim.Type == IdentityConstants.ClaimSubject).Value);
         Assert.Equal(CanonicalScope, accessToken.Claims.Single(claim => claim.Type == "scope").Value);
@@ -844,9 +742,8 @@ public sealed class InteractiveRefreshRotationTests
             TestContext.Current.CancellationToken);
 
         // EV-31: a replay issues no token, so it has no claims to resolve.
-        Assert.True(dispatch.Handled);
-        Assert.False(dispatch.Outcome!.IsSuccess);
-        Assert.Equal("replay", dispatch.Outcome.FailureReason);
+        Assert.False(dispatch.IsSuccess);
+        Assert.Equal("replay", dispatch.FailureReason);
         callback.Verify(
             claims => claims.FetchExternalClaimsAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
@@ -862,10 +759,9 @@ public sealed class InteractiveRefreshRotationTests
         return seed;
     }
 
-    private static void AssertInvalidGrantWithoutReuse(InteractiveRefreshDispatch dispatch)
+    private static void AssertInvalidGrantWithoutReuse(InteractiveRefreshRotationOutcome dispatch)
     {
-        Assert.True(dispatch.Handled);
-        var outcome = dispatch.Outcome!;
+        var outcome = dispatch;
         Assert.False(outcome.IsSuccess);
         Assert.Equal(400, outcome.Status);
         Assert.Equal("invalid_grant", outcome.ErrorCode);

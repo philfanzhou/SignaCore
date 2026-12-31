@@ -52,8 +52,6 @@ public class PasswordValidator : IIdentityValidator
     {
     }
 
-    public string GrantType => IdentityConstants.GrantTypePassword;
-
     public async Task<ValidationResult> ValidateAsync(ValidationRequest request)
     {
         if (string.IsNullOrEmpty(request.Username) || string.IsNullOrEmpty(request.Password))

@@ -571,8 +571,6 @@ public sealed class SqliteDatabaseContractTests
         {
             var accountId = Guid.NewGuid();
             var appRegistrationId = Guid.NewGuid();
-            var seededTokenId = Guid.NewGuid();
-            const string refreshToken = "CaseSensitiveRefreshToken";
             const string phone = "13800138000";
             const string otpCode = "123456";
 
@@ -601,17 +599,6 @@ public sealed class SqliteDatabaseContractTests
                     Username = "Cafe\u0301",
                     PasswordHash = "hash",
                     CreatedAt = DateTimeOffset.UtcNow
-                });
-                seedContext.RefreshTokens.Add(new RefreshTokenEntity
-                {
-                    Id = seededTokenId,
-                    // PS-07: a directly seeded legacy row is the singleton root of its own family.
-                    FamilyId = seededTokenId,
-                    AccountId = accountId,
-                    TokenValue = RefreshTokenDigest.Compute(refreshToken),
-                    CreatedAt = DateTimeOffset.UtcNow,
-                    ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
-                    AppId = "database-contract-app"
                 });
                 seedContext.Otps.Add(new OtpEntity
                 {
@@ -647,18 +634,6 @@ public sealed class SqliteDatabaseContractTests
                 phone,
                 otpCode);
 
-            var rotateResults = await Task.WhenAll(
-                TryRotateAsync(optionsBuilder.Options, refreshToken, accountId),
-                TryRotateAsync(optionsBuilder.Options, refreshToken, accountId));
-            Assert.Equal(1, rotateResults.Count(result => result));
-
-            await using (var assertionContext = new IdentityDbContext(optionsBuilder.Options))
-            {
-                Assert.Single(await assertionContext.RefreshTokens
-                    .Where(token => !token.IsRevoked)
-                    .ToListAsync(cancellationToken: TestContext.Current.CancellationToken));
-            }
-
             var consumeResults = await Task.WhenAll(
                 TryConsumeOtpAsync(optionsBuilder.Options, appRegistrationId, phone, otpCode),
                 TryConsumeOtpAsync(optionsBuilder.Options, appRegistrationId, phone, otpCode));
@@ -672,24 +647,6 @@ public sealed class SqliteDatabaseContractTests
                 File.Delete(databasePath);
             }
         }
-    }
-
-    private static async Task<bool> TryRotateAsync(
-        DbContextOptions<IdentityDbContext> options,
-        string token,
-        Guid accountId)
-    {
-        await using var context = new IdentityDbContext(options);
-        var repository = new RefreshTokenRepository(context);
-        return await repository.TryRotateAsync(token, new RefreshTokenEntity
-        {
-            Id = Guid.NewGuid(),
-            AccountId = accountId,
-            TokenValue = Convert.ToBase64String(Guid.NewGuid().ToByteArray()),
-            CreatedAt = DateTimeOffset.UtcNow,
-            ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
-            AppId = "database-contract-app"
-        });
     }
 
     private static DbContextOptions<IdentityDbContext> CreateSqliteOptions(string databasePath)

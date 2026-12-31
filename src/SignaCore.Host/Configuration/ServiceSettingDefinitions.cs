@@ -125,7 +125,6 @@ internal sealed class ServiceSettingDefinitions : IServiceSettingDefinitionProvi
         // ---- Token policy ----
         new("jwt.audience", ServiceSettingValueType.String, IsSensitive: false, LegacyDefault: "SignaCore.Services"),
         new("jwt.token_expiration_hours", ServiceSettingValueType.Number, IsSensitive: false, LegacyDefault: "2"),
-        new("refresh_token.expiration_days", ServiceSettingValueType.Number, IsSensitive: false, LegacyDefault: "7"),
         new(
             "password_hasher.work_factor",
             ServiceSettingValueType.Number,
@@ -265,7 +264,6 @@ internal sealed class ServiceSettingDefinitions : IServiceSettingDefinitionProvi
         new Dictionary<string, (decimal, decimal)>(StringComparer.Ordinal)
         {
             ["jwt.token_expiration_hours"] = (1, 24),
-            ["refresh_token.expiration_days"] = (1, 365),
             ["password_hasher.work_factor"] = (10, 15)
         };
 

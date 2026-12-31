@@ -50,32 +50,6 @@ public class CleanupBatchRepositoryTests
     }
 
     [Fact]
-    public async Task RemoveExpiredAndRevokedAsync_DeletesLegacyBacklogAcrossBoundedBatches()
-    {
-        await using var database = await SqliteTestDatabase.CreateAsync();
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var now = DateTimeOffset.UtcNow;
-        var expiredAt = now.AddHours(-2);
-        var expiredRows = Enumerable.Range(0, IdentityConstants.CleanupBatchSize + 1)
-            .Select(_ => CreateLegacyToken(expiredAt))
-            .ToList();
-        var live = CreateLegacyToken(now.AddHours(1));
-        database.Context.RefreshTokens.AddRange(expiredRows);
-        database.Context.RefreshTokens.Add(live);
-        await database.Context.SaveChangesAsync(cancellationToken);
-
-        var deleted = await new RefreshTokenRepository(database.Context)
-            .RemoveExpiredAndRevokedAsync(cancellationToken);
-
-        Assert.Equal(expiredRows.Count, deleted);
-        var remaining = await database.Context.RefreshTokens
-            .AsNoTracking()
-            .Select(row => row.Id)
-            .ToListAsync(cancellationToken);
-        Assert.Equal(live.Id, Assert.Single(remaining));
-    }
-
-    [Fact]
     public async Task RemoveInteractiveFamiliesAsync_DrainsMoreThanOneBoundedCandidateBatch()
     {
         await using var database = await SqliteTestDatabase.CreateAsync();
@@ -140,22 +114,6 @@ public class CleanupBatchRepositoryTests
             .Select(row => row.Id)
             .ToListAsync(cancellationToken);
         Assert.Equal(liveRoot.Id, Assert.Single(remaining));
-    }
-
-    private static RefreshTokenEntity CreateLegacyToken(DateTimeOffset expiresAt)
-    {
-        var id = Guid.NewGuid();
-        return new RefreshTokenEntity
-        {
-            Id = id,
-            FamilyId = id,
-            AccountId = Guid.NewGuid(),
-            TokenValue = $"cleanup-legacy-{id:N}",
-            CreatedAt = expiresAt.AddDays(-30),
-            ExpiresAt = expiresAt,
-            IsRevoked = false,
-            AppId = "cleanup-legacy-app"
-        };
     }
 
     private static RefreshTokenEntity CreateInteractiveRoot(

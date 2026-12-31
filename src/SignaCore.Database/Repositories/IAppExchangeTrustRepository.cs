@@ -2,22 +2,9 @@ using SignaCore.Database.Entity;
 
 namespace SignaCore.Database.Repositories;
 
-/// <summary>
-/// Directed trust edges consulted when a refresh token is presented by an application other than the
-/// one it was issued to. See docs/adr/0003-cross-application-refresh-grant.md.
-/// </summary>
+/// <summary>Directed edges for access-token delegation approval.</summary>
 public interface IAppExchangeTrustRepository
 {
-    /// <summary>
-    /// True when <paramref name="appRegistrationId"/> accepts refresh tokens issued to
-    /// <paramref name="sourceAppId"/> and that source application is still active. A deactivated
-    /// source application is treated as having no edge.
-    /// </summary>
-    Task<bool> IsTrustedSourceAsync(
-        Guid appRegistrationId,
-        string sourceAppId,
-        CancellationToken cancellationToken = default);
-
     /// <summary>Source applications trusted by <paramref name="appRegistrationId"/>, newest first.</summary>
     Task<IReadOnlyList<AppExchangeTrust>> ListSourcesAsync(
         Guid appRegistrationId,

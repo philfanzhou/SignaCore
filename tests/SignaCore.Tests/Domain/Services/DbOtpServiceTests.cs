@@ -56,7 +56,8 @@ public class DbOtpServiceTests
                 (_, _, _) => events.Add("send"))
             .ReturnsAsync(new SmsSendResult("Test", "message-1"));
 
-        var code = await _service.GenerateAndSendAsync(_appId, "13800138000", "test", TestContext.Current.CancellationToken);
+        Assert.Equal(OtpSendOutcome.Sent, await _service.TrySendAsync(_appId, "13800138000", "test", TestContext.Current.CancellationToken));
+        var code = Assert.IsType<SmsVerificationMessage>(Assert.Single(_sender.Invocations, call => call.Method.Name == "SendAsync").Arguments[1]).Code;
 
         Assert.NotNull(stored);
         Assert.Equal(_appId, stored.AppRegistrationId);
@@ -83,7 +84,8 @@ public class DbOtpServiceTests
         _repository.Setup(value => value.AddAsync(It.IsAny<OtpEntity>(), TestContext.Current.CancellationToken))
             .Callback<OtpEntity, CancellationToken>((value, _) => stored = value)
             .Returns(Task.CompletedTask);
-        var code = await _service.GenerateAndSendAsync(_appId, "+8613800138000", "test", TestContext.Current.CancellationToken);
+        Assert.Equal(OtpSendOutcome.Sent, await _service.TrySendAsync(_appId, "+8613800138000", "test", TestContext.Current.CancellationToken));
+        var code = Assert.IsType<SmsVerificationMessage>(Assert.Single(_sender.Invocations, call => call.Method.Name == "SendAsync").Arguments[1]).Code;
         var result = await _service.VerifyAsync(
             _appId,
             "13800138000",
@@ -120,8 +122,7 @@ public class DbOtpServiceTests
             HourWindowStartedAt = DateTimeOffset.UtcNow,
             DayWindowStartedAt = DateTimeOffset.UtcNow
         });
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _service.GenerateAndSendAsync(_appId, "+8613800138000", "test", TestContext.Current.CancellationToken));
+        Assert.Equal(OtpSendOutcome.ResendInterval, await _service.TrySendAsync(_appId, "+8613800138000", "test", TestContext.Current.CancellationToken));
         _sender.Verify(value => value.SendAsync(
             It.IsAny<SmsProviderProfile>(), It.IsAny<SmsVerificationMessage>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -135,14 +136,12 @@ public class DbOtpServiceTests
         _unitOfWork.Setup(value => value.SaveChangesAsync(It.IsAny<CancellationToken>()))
             .ThrowsAsync(new Microsoft.EntityFrameworkCore.DbUpdateException());
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _service.GenerateAndSendAsync(
+        Assert.Equal(OtpSendOutcome.ResendInterval, await _service.TrySendAsync(
                 _appId,
                 "+8613800138000",
                 "test",
                 TestContext.Current.CancellationToken));
 
-        Assert.Contains("already being sent", exception.Message, StringComparison.Ordinal);
         _unitOfWork.Verify(
             value => value.SaveChangesAsync(TestContext.Current.CancellationToken),
             Times.Once);
@@ -163,8 +162,7 @@ public class DbOtpServiceTests
                 It.IsAny<SmsProviderProfile>(), It.IsAny<SmsVerificationMessage>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new SmsDeliveryRejectedException("Rejected", "provider-internal-detail"));
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _service.GenerateAndSendAsync(
+        Assert.Equal(OtpSendOutcome.ProviderFailed, await _service.TrySendAsync(
                 _appId,
                 "+8613800138000",
                 "test",
@@ -172,7 +170,6 @@ public class DbOtpServiceTests
 
         Assert.NotNull(stored);
         Assert.Equal(OtpStatus.DeliveryFailed, stored.Status);
-        Assert.DoesNotContain("provider-internal-detail", exception.Message, StringComparison.Ordinal);
         _unitOfWork.Verify(
             value => value.SaveChangesAsync(TestContext.Current.CancellationToken),
             Times.Exactly(2));
@@ -197,7 +194,7 @@ public class DbOtpServiceTests
         _repository.Setup(value => value.AddAsync(It.IsAny<OtpEntity>(), TestContext.Current.CancellationToken))
             .Callback<OtpEntity, CancellationToken>((value, _) => stored = value)
             .Returns(Task.CompletedTask);
-        await _service.GenerateAndSendAsync(
+        await _service.TrySendAsync(
             _appId,
             "+8613800138000",
             "test",
@@ -296,14 +293,12 @@ public class DbOtpServiceTests
                 DaySendCount = hourlyLimit ? 5 : 10
             });
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _service.GenerateAndSendAsync(
+        Assert.Equal(hourlyLimit ? OtpSendOutcome.HourlyWindow : OtpSendOutcome.DailyWindow, await _service.TrySendAsync(
                 _appId,
                 "+8613800138000",
                 "test",
                 TestContext.Current.CancellationToken));
 
-        Assert.Contains(hourlyLimit ? "Hourly" : "Daily", exception.Message, StringComparison.Ordinal);
         _sender.Verify(value => value.SendAsync(
             It.IsAny<SmsProviderProfile>(), It.IsAny<SmsVerificationMessage>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -326,7 +321,7 @@ public class DbOtpServiceTests
         _repository.Setup(value => value.AddAsync(It.IsAny<OtpEntity>(), cancellation.Token))
             .Returns(Task.CompletedTask);
 
-        await _service.GenerateAndSendAsync(_appId, "13800138000", "test", cancellation.Token);
+        await _service.TrySendAsync(_appId, "13800138000", "test", cancellation.Token);
 
         _repository.Verify(value => value.GetAsync(_appId, "+8613800138000", cancellation.Token), Times.Once);
         _repository.Verify(value => value.AddAsync(It.IsAny<OtpEntity>(), cancellation.Token),
@@ -353,7 +348,7 @@ public class DbOtpServiceTests
             .Returns(() => CancelAsync<int>());
 
         var exception = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            _service.GenerateAndSendAsync(_appId, "13800138000", "test", cancellation.Token));
+            _service.TrySendAsync(_appId, "13800138000", "test", cancellation.Token));
 
         Assert.Equal(cancellation.Token, exception.CancellationToken);
         _repository.Verify(value => value.GetAsync(_appId, "+8613800138000", cancellation.Token), Times.Once);

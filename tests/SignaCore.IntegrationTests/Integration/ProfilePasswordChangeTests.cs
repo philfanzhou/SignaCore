@@ -16,7 +16,7 @@ namespace SignaCore.Tests.Integration;
 /// <summary>
 /// The end-to-end self-service password change over the real HTTP surface (<c>POST
 /// /api/profile/password</c>, <c>UserProfile</c> JWT Bearer): the credential rotates, every
-/// identity session (reason <c>password_changed</c>), interactive family, and legacy refresh token
+/// identity session (reason <c>password_changed</c>) and interactive family
 /// of the account is revoked in the same committed transaction, the new password logs in and the
 /// old one does not, an already-issued access token still validates to <c>exp</c>, and neither a
 /// plaintext password nor a hash reaches the logs, the audit snapshot, or any response. Five wrong
@@ -40,7 +40,7 @@ public sealed class ProfilePasswordChangeTests : IClassFixture<IdentityServerFix
     }
 
     [Fact]
-    public async Task ChangePassword_RotatesTheCredential_AndRevokesEverySessionFamilyAndLegacyToken()
+    public async Task ChangePassword_RotatesTheCredential_AndRevokesEverySessionAndFamily()
     {
         var seed = await SeedAccountAsync();
         var token = await GetUserTokenAsync(seed.Username, OldPassword);
@@ -71,9 +71,6 @@ public sealed class ProfilePasswordChangeTests : IClassFixture<IdentityServerFix
             var family = await context.RefreshTokens.AsNoTracking()
                 .SingleAsync(row => row.Id == seed.FamilyRootId, TestContext.Current.CancellationToken);
             Assert.True(family.IsRevoked);
-            var legacy = await context.RefreshTokens.AsNoTracking()
-                .SingleAsync(row => row.Id == seed.LegacyTokenId, TestContext.Current.CancellationToken);
-            Assert.True(legacy.IsRevoked);
 
             var audit = Assert.Single(
                 (await SharedSettingTestDatabase.LoadSharedAuditRowsAsync(context, TestContext.Current.CancellationToken))
@@ -81,7 +78,6 @@ public sealed class ProfilePasswordChangeTests : IClassFixture<IdentityServerFix
                     && row.TargetId == seed.AccountId.ToString()));
             Assert.Contains("revoked sessions: 3", audit.SecurityDescription, StringComparison.Ordinal);
             Assert.Contains("revoked family members: 1", audit.SecurityDescription, StringComparison.Ordinal);
-            Assert.Contains("revoked legacy tokens: ", audit.SecurityDescription, StringComparison.Ordinal);
         });
 
         // A successful hosted login creates a fresh session after account-wide revocation.
@@ -325,8 +321,7 @@ public sealed class ProfilePasswordChangeTests : IClassFixture<IdentityServerFix
         Guid CredentialId,
         string Username,
         Guid SessionId,
-        Guid FamilyRootId,
-        Guid LegacyTokenId);
+        Guid FamilyRootId);
 
     private async Task<Seed> SeedAccountAsync()
     {
@@ -336,7 +331,6 @@ public sealed class ProfilePasswordChangeTests : IClassFixture<IdentityServerFix
         var sessionId = Guid.NewGuid();
         var secondSessionId = Guid.NewGuid();
         var familyRootId = Guid.NewGuid();
-        var legacyTokenId = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
 
         await ExecuteDbAsync(async context =>
@@ -392,22 +386,11 @@ public sealed class ProfilePasswordChangeTests : IClassFixture<IdentityServerFix
                 Scope = "openid profile offline_access",
                 AuthTime = now.AddMinutes(-5)
             });
-            context.RefreshTokens.Add(new RefreshTokenEntity
-            {
-                Id = legacyTokenId,
-                FamilyId = legacyTokenId,
-                AccountId = accountId,
-                AppId = IdentityServerFixture.GatewayAppId,
-                TokenValue = RefreshTokenDigest.Compute("pwd-change-legacy-" + legacyTokenId.ToString("N")),
-                CreatedAt = now,
-                ExpiresAt = now.AddDays(7),
-                IsRevoked = false
-            });
             await context.SaveChangesAsync(TestContext.Current.CancellationToken);
             context.ChangeTracker.Clear();
         });
 
-        return new Seed(accountId, credentialId, username, sessionId, familyRootId, legacyTokenId);
+        return new Seed(accountId, credentialId, username, sessionId, familyRootId);
     }
 
     private Task<string> GetUserTokenAsync(string username, string password) =>

@@ -68,7 +68,7 @@ public class ProfileController : ControllerBase
     /// POST /api/profile/password — the self-service password change. Re-proves the current
     /// password, then writes the new hash and revokes every identity session of the account
     /// (reason <c>password_changed</c>, the caller's own session included), every interactive
-    /// refresh family, and every legacy refresh token in one transaction with the audit row.
+    /// refresh family in one transaction with the audit row.
     /// Already-issued self-contained access/ID tokens are not remotely revoked and stay valid to
     /// <c>exp</c>, matching the existing <c>EV-08</c>/<c>EV-09</c>/<c>EV-11</c> non-guarantee.
     /// A wrong current password is indistinguishable from an account without a password
@@ -88,7 +88,6 @@ public class ProfileController : ControllerBase
         [FromServices] ILoginAttemptRepository loginAttemptRepository,
         [FromServices] IIdentitySessionRepository identitySessionRepository,
         [FromServices] IRefreshTokenFamilyStore refreshTokenFamilyStore,
-        [FromServices] IRefreshTokenRepository refreshTokenRepository,
         [FromServices] IdentityDbContext dbContext,
         [FromServices] IUnitOfWork unitOfWork,
         [FromServices] IManagementAuditWriter auditWriter,
@@ -165,16 +164,13 @@ public class ProfileController : ControllerBase
                 accountId.Value, "password_changed", now, operationToken);
             var revokedFamilyMembers = await refreshTokenFamilyStore.RevokeByAccountAsync(
                 accountId.Value, RefreshFamilyRevocationReason.PasswordChanged, operationToken);
-            var revokedLegacyTokens = await refreshTokenRepository.RevokeLegacyByAccountAsync(
-                accountId.Value, operationToken);
 
             await ManagementActionAudit.RecordAsync(
                 auditWriter, ManagementActionAudit.AccountSource,
                 "password_changed", "Account", accountId.Value.ToString(),
                 accountId, null,
                 $"User changed password; revoked sessions: {revokedSessions}; " +
-                $"revoked family members: {revokedFamilyMembers}; " +
-                $"revoked legacy tokens: {revokedLegacyTokens}",
+                $"revoked family members: {revokedFamilyMembers}",
                 HttpContext.GetClientIp(),
                 HttpContext.GetCorrelationId(),
                 cancellationToken: operationToken);
@@ -297,8 +293,7 @@ public class ProfileController : ControllerBase
 
     /// <summary>
     /// DELETE /api/profile/wechat — unbinds. Once the binding row is deleted, the application
-    /// admissions that depend on it cascade away with it, and refresh tokens issued for that
-    /// identity stop working at their next refresh.
+    /// admissions that depend on it cascade away with it.
     /// </summary>
     [HttpDelete("wechat")]
     public async Task<IActionResult> UnbindWechat(

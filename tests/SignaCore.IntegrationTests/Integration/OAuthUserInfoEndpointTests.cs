@@ -241,9 +241,9 @@ public sealed class OAuthUserInfoEndpointTests : IClassFixture<IdentityServerFix
         using var scope = _fixture.Services.CreateScope();
         var keys = scope.ServiceProvider.GetRequiredService<SignaCore.Domain.Keys.IKeyManager>();
         await keys.EnsureSigningKeyAsync(TestContext.Current.CancellationToken);
-        var token = scope.ServiceProvider.GetRequiredService<ITokenService>().Generate(
+        var token = IdentityServerFixture.SignIncompleteToken(scope.ServiceProvider,
             [new("sub", (await _fixture.GetAdminAccountIdAsync()).ToString()),
-             new("client_id", IdentityServerFixture.GatewayAppId)], keys.GetCurrentKey(), 1);
+             new("client_id", IdentityServerFixture.GatewayAppId)], keys.GetCurrentKey());
 
         using var http = _fixture.CreateHttpClient();
         using var response = await SendAsync(

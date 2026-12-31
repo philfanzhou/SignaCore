@@ -116,7 +116,7 @@ export interface AdminWechatUser {
   createdAt: number
 }
 
-/** A one-way trust: this application accepts sourceAppId refresh tokens; the reverse is not implied. */
+/** A one-way trust: delegation requires separate approval for this source. */
 export interface AdminExchangeTrust {
   sourceAppId: string
   sourceAppName: string

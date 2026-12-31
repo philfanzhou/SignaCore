@@ -9,22 +9,6 @@ public sealed class AppExchangeTrustRepository : IAppExchangeTrustRepository
 
     public AppExchangeTrustRepository(IdentityDbContext dbContext) => _dbContext = dbContext;
 
-    public Task<bool> IsTrustedSourceAsync(
-        Guid appRegistrationId,
-        string sourceAppId,
-        CancellationToken cancellationToken = default)
-    {
-        var normalized = IdentityValueNormalizer.Normalize(sourceAppId);
-        return _dbContext.AppExchangeTrusts.AsNoTracking()
-            .Where(trust => trust.AppRegistrationId == appRegistrationId)
-            .Join(
-                _dbContext.AppRegistrations.AsNoTracking(),
-                trust => trust.SourceAppRegistrationId,
-                app => app.Id,
-                (trust, app) => app)
-            .AnyAsync(app => app.AppIdNormalized == normalized && app.IsActive, cancellationToken);
-    }
-
     public async Task<IReadOnlyList<AppExchangeTrust>> ListSourcesAsync(
         Guid appRegistrationId,
         CancellationToken cancellationToken = default)

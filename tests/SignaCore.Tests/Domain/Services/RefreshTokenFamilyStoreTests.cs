@@ -45,10 +45,6 @@ public sealed class RefreshTokenFamilyStoreTests
         Assert.Equal(creation.RootId, root.Id);
         Assert.Equal(root.Id, root.FamilyId);
         Assert.Null(root.ParentId);
-        Assert.Null(root.LdapCredentialId);
-        Assert.Null(root.SmsUserLoginId);
-        Assert.Null(root.WechatUserLoginId);
-        Assert.Null(root.SourceAppId);
         Assert.Null(root.ConsumedAt);
         Assert.False(root.IsRevoked);
         Assert.Equal(harness.AccountId, root.AccountId);
@@ -57,7 +53,7 @@ public sealed class RefreshTokenFamilyStoreTests
         Assert.Equal(CanonicalScope, root.Scope);
         // Both providers persist timestamps with microsecond precision; compare at that
         // contract rather than the raw 100ns clock ticks.
-        Assert.Equal(authTime.UtcTicks / 10, root.AuthTime!.Value.UtcTicks / 10);
+        Assert.Equal(authTime.UtcTicks / 10, root.AuthTime.UtcTicks / 10);
         Assert.Equal(creation.ExpiresAt.UtcTicks / 10, root.ExpiresAt.UtcTicks / 10);
         // DF-09: only the versioned digest is persisted; the plaintext never touches the row.
         Assert.Equal(RefreshTokenDigest.Compute(creation.RefreshToken), root.TokenValue);
@@ -121,21 +117,21 @@ public sealed class RefreshTokenFamilyStoreTests
     }
 
     [Fact]
-    public async Task Repository_FindsBothNamespacesWithoutChangingLegacyWrites()
+    public async Task Repository_FindsBothNamespacesForPublicAndConfidentialClients()
     {
         await using var harness = await CreateHarnessAsync();
         var now = DateTimeOffset.UtcNow;
         var baseDescriptor = new RefreshFamilyRootDescriptor(
             harness.AccountId, ClientId, harness.SessionId, CanonicalScope, now);
-        var legacy = await harness.Store.CreateRootAsync(
+        var confidential = await harness.Store.CreateRootAsync(
             baseDescriptor, now, TestContext.Current.CancellationToken);
         var publicRoot = await harness.Store.CreateRootAsync(
             baseDescriptor with { IsPublicFamily = true, AbsoluteDeadline = now.AddHours(1) },
             now, TestContext.Current.CancellationToken);
         var repository = new RefreshTokenRepository(harness.Context);
 
-        Assert.Equal(legacy.RootId, (await repository.GetByTokenValueAsync(
-            legacy.RefreshToken, TestContext.Current.CancellationToken))?.Id);
+        Assert.Equal(confidential.RootId, (await repository.GetByTokenValueAsync(
+            confidential.RefreshToken, TestContext.Current.CancellationToken))?.Id);
         Assert.Equal(publicRoot.RootId, (await repository.GetByTokenValueAsync(
             publicRoot.RefreshToken, TestContext.Current.CancellationToken))?.Id);
         Assert.Null(await repository.GetByTokenValueAsync(
@@ -170,9 +166,9 @@ public sealed class RefreshTokenFamilyStoreTests
     public async Task RevokeFamilyAsync_RevokesOnlyTheNamedInteractiveFamilyAndKeepsTheFirstFact()
     {
         await using var harness = await CreateHarnessAsync();
-        var (rootId, siblingId, legacyId, childId) = await SeedFamiliesAsync(harness);
+        var (rootId, siblingId, childId) = await SeedFamiliesAsync(harness);
 
-        // First call revokes the named family (root + child); the sibling and the legacy row stay.
+        // First call revokes the named family (root + child); the sibling stays.
         Assert.Equal(2, await harness.Store.RevokeFamilyAsync(
             rootId, RefreshFamilyRevocationReason.CodeReplay, TestContext.Current.CancellationToken));
 
@@ -188,7 +184,7 @@ public sealed class RefreshTokenFamilyStoreTests
         Assert.Equal(0, await harness.Store.RevokeFamilyAsync(
             rootId, RefreshFamilyRevocationReason.Administrative, TestContext.Current.CancellationToken));
 
-        _ = (siblingId, legacyId);
+        _ = siblingId;
     }
 
     /// <summary>
@@ -462,18 +458,17 @@ public sealed class RefreshTokenFamilyStoreTests
         await using var harness = await CreateHarnessAsync();
         var cancellationToken = TestContext.Current.CancellationToken;
         var now = DateTimeOffset.UtcNow;
-        var (rootId, siblingId, legacyId, childId) = await SeedFamiliesAsync(harness);
+        var (rootId, siblingId, childId) = await SeedFamiliesAsync(harness);
 
         Assert.True(await harness.Store.TryConsumeAsync(rootId, now, cancellationToken));
         // A second consumption of the same member matches nothing.
         Assert.False(await harness.Store.TryConsumeAsync(rootId, now, cancellationToken));
 
-        // A revoked member and a legacy row are structurally out of reach.
+        // A revoked member is structurally out of reach.
         await harness.Context.RefreshTokens
             .Where(row => row.Id == siblingId)
             .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.IsRevoked, true), cancellationToken);
         Assert.False(await harness.Store.TryConsumeAsync(siblingId, now, cancellationToken));
-        Assert.False(await harness.Store.TryConsumeAsync(legacyId, now, cancellationToken));
 
         var root = await harness.Context.RefreshTokens.AsNoTracking()
             .SingleAsync(row => row.Id == rootId, cancellationToken);
@@ -525,34 +520,6 @@ public sealed class RefreshTokenFamilyStoreTests
         Assert.True(rows[revokedChild].IsRevoked);
         Assert.True(rows[liveGreatGrandchild].IsRevoked);
         Assert.False(rows[otherFamilyRoot].IsRevoked);
-    }
-
-    [Fact]
-    public void ClassifyMarker_SeparatesInteractiveLegacyAndPartialRows()
-    {
-        Guid sessionId = Guid.NewGuid();
-        DateTimeOffset authTime = DateTimeOffset.UtcNow;
-
-        RefreshTokenEntity Member(Guid? session, string? scope, DateTimeOffset? auth) => new()
-        {
-            IdentitySessionId = session,
-            Scope = scope,
-            AuthTime = auth
-        };
-
-        Assert.Equal(
-            RefreshMemberMarker.Interactive,
-            RefreshTokenFamilyStore.ClassifyMarker(Member(sessionId, CanonicalScope, authTime)));
-        Assert.Equal(RefreshMemberMarker.Legacy, RefreshTokenFamilyStore.ClassifyMarker(Member(null, null, null)));
-        Assert.Equal(
-            RefreshMemberMarker.Partial,
-            RefreshTokenFamilyStore.ClassifyMarker(Member(sessionId, null, authTime)));
-        Assert.Equal(
-            RefreshMemberMarker.Partial,
-            RefreshTokenFamilyStore.ClassifyMarker(Member(null, CanonicalScope, authTime)));
-        Assert.Equal(
-            RefreshMemberMarker.Partial,
-            RefreshTokenFamilyStore.ClassifyMarker(Member(sessionId, CanonicalScope, null)));
     }
 
     [Fact]
@@ -651,31 +618,20 @@ public sealed class RefreshTokenFamilyStoreTests
         return new Harness(connection, context, store, accountId, session.Id);
     }
 
-    /// <summary>Two interactive families of one session (root + child, and a sibling root) plus a legacy row.</summary>
-    private static async Task<(Guid RootId, Guid SiblingId, Guid LegacyId, Guid ChildId)> SeedFamiliesAsync(
+    /// <summary>Two interactive families of one session (root + child, and a sibling root).</summary>
+    private static async Task<(Guid RootId, Guid SiblingId, Guid ChildId)> SeedFamiliesAsync(
         Harness harness)
     {
         var now = DateTimeOffset.UtcNow;
         var rootId = Guid.NewGuid();
         var childId = Guid.NewGuid();
         var siblingId = Guid.NewGuid();
-        var legacyId = Guid.NewGuid();
         await InsertInteractiveMemberAsync(harness.Context, rootId, rootId, null, harness, now, now.AddDays(7));
         await InsertInteractiveMemberAsync(harness.Context, childId, rootId, rootId, harness, now, now.AddDays(7));
         await InsertInteractiveMemberAsync(harness.Context, siblingId, siblingId, null, harness, now, now.AddDays(7));
-        harness.Context.RefreshTokens.Add(new RefreshTokenEntity
-        {
-            Id = legacyId,
-            FamilyId = legacyId,
-            AccountId = harness.AccountId,
-            TokenValue = RefreshTokenDigest.Compute("family-unit-legacy-token"),
-            CreatedAt = now,
-            ExpiresAt = now.AddDays(7),
-            AppId = ClientId
-        });
         await harness.Context.SaveChangesAsync(TestContext.Current.CancellationToken);
         harness.Context.ChangeTracker.Clear();
-        return (rootId, siblingId, legacyId, childId);
+        return (rootId, siblingId, childId);
     }
 
     private static async Task InsertInteractiveMemberAsync(

@@ -117,3 +117,24 @@ The PostgreSQL and SQLite migrations add a non-null allow_delegation column with
 ## BrowserSessionBootstrap
 
 Both providers add a nullable identity_sessions.browser_source_id and two tables for directed browser_session_trusts and single-use browser_session_tickets. Existing hosted sessions have no source restriction. No trust is seeded. Stop old writers before enabling any trust. Before rolling back binaries, disable the feature, revoke all sessions with a non-null browser_source_id and clear pending tickets. The Down migration also revokes these sessions before dropping the source column. Back up the database before migration.
+
+## RetireDirectGrants
+
+This is a breaking storage upgrade after EmbeddedAuthorization. Stop all issuer writers and
+back up the database, configuration and keys. Verify a restore before upgrading. Count live
+direct grants in refresh_tokens with identity_session_id IS NULL, is_revoked false and
+expires_at later than the current instant. Let them expire or obtain approval to revoke them
+before upgrading. A nonzero count fails the direct_grant_cutoff check before data changes.
+
+Both providers remove sessionless refresh rows, revoke browser bootstrap sessions and their
+refresh families, and drop browser_session_tickets, browser_session_trusts and
+identity_sessions.browser_source_id. Existing revocation timestamps remain authoritative.
+Only session-bound refresh families survive. The identity session, scope and authentication
+time are mandatory. The four direct-grant source columns and obsolete indexes are removed.
+Keep app_exchange_trusts for delegated access and embedded_trusts for session handoff.
+
+Check migration history, foreign keys, discovery, JWKS, sign-in, refresh, replay refusal and
+logout before returning to service. A binary downgrade alone fails the migration gate. Down
+can restore the previous schema but cannot recover removed data. For a failed cutover, keep
+traffic isolated and restore the verified pre-upgrade backup and matching image together.
+Reconcile any subsequent revocations before reopening. Never reactivate historical grants.

@@ -97,7 +97,6 @@ new installation, and live in versioned application code.
 | `Jwt:Issuer` | collected by setup | Initialized to the normalized public base URL; must keep matching it |
 | `Jwt:Audience` | `SignaCore.Services` | Must match downstream validation |
 | `Jwt:TokenExpirationHours` | `2` | Access-token lifetime, 1–24 |
-| `RefreshToken:ExpirationDays` | `7` | Refresh-token lifetime, 1–365 |
 | `PasswordHasher:WorkFactor` | `11` | BCrypt work factor, 10–15 |
 
 ### Administrative console
@@ -497,3 +496,8 @@ password and Bearer in plaintext; HTTPS is a deployment choice rather than an ap
 
 The completed host also offers protected [management runtime information](./ManagementRuntimeInfo.md)
 for identifying the instance and version serving an administrator request.
+
+## Direct-grant retirement
+
+The retired shared key `refresh_token.expiration_days` can be removed from stored settings.
+It is ignored on read. Session-bound refresh families keep their existing absolute deadline.

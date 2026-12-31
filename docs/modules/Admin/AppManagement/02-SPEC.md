@@ -50,8 +50,7 @@ application; the coordinated rollout is described in
 
 ## Exchange trusts
 
-An application may be configured to accept refresh tokens issued to another application, so a user
-signed in to one reaches the other without re-authenticating:
+Register sources for access-token delegation.
 
 | Operation | Endpoint |
 | --- | --- |
@@ -59,14 +58,9 @@ signed in to one reaches the other without re-authenticating:
 | Add a source application | `POST /api/admin/apps/{appId}/exchange-trusts` with `{ "sourceAppId": "..." }` |
 | Remove a source application | `DELETE /api/admin/apps/{appId}/exchange-trusts/{sourceAppId}` |
 
-The edge is directed: `{appId}` accepting tokens from `{sourceAppId}` does not imply the reverse.
-Adding one is not a small change — every holder of a source-application refresh token can obtain a
-session at this application for the same account, so a privilege difference between the two must be
-enforced by this application's callback and authorization rules. Removing an edge stops further
-exchanges but does not end sessions already minted from it, which are bound to this application and
-its own admission records. Adding an existing edge is not an error, and an application cannot trust
-itself. See [ADR 0003](../../../adr/0003-cross-application-refresh-grant.md) and the
-[grant behaviour](../../Auth/GetToken/02-SPEC.md).
+Approval is separate via `PUT /api/admin/apps/{appId}/exchange-trusts/{sourceAppId}/delegation`.
+The reverse direction needs its own registration and approval. See
+[ADR 0012](../../../adr/0012-access-token-delegation.md). Refresh tokens remain client-bound.
 
 ## Interactive OIDC client configuration
 

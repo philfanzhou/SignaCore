@@ -145,7 +145,7 @@ public sealed class AdminAppCancellationDatabaseContractTests
         var committed = boundary == "after-commit";
         database.Context.ChangeTracker.Clear();
         Assert.Equal(!committed, await ReadAccessIsActiveAsync(provider, database.Context));
-        Assert.Equal(committed, await database.Context.RefreshTokens
+        Assert.False(await database.Context.RefreshTokens
             .AsNoTracking()
             .Where(token => token.Id == RevokedTokenId(provider, targets))
             .Select(token => token.IsRevoked)
@@ -228,11 +228,8 @@ public sealed class AdminAppCancellationDatabaseContractTests
             CreatedAt = now
         };
         var smsToken = CreateRefreshToken(account.Id, appId, "sms-active");
-        smsToken.SmsUserLoginId = userLogin.Id;
         var wechatToken = CreateRefreshToken(account.Id, appId, "wechat-active");
-        wechatToken.WechatUserLoginId = userLogin.Id;
         var ldapToken = CreateRefreshToken(account.Id, appId, "ldap-active");
-        ldapToken.LdapCredentialId = ldapCredential.Id;
 
         context.Accounts.Add(account);
         context.AppRegistrations.Add(app);
@@ -265,7 +262,20 @@ public sealed class AdminAppCancellationDatabaseContractTests
             IsActive = true,
             CreatedAt = now
         });
-        context.RefreshTokens.AddRange(smsToken, wechatToken, ldapToken);
+        var sessionId = Guid.NewGuid();
+        context.IdentitySessions.Add(new IdentitySessionEntity
+        {
+            Id = sessionId, AccountId = account.Id, AuthMethod = IdentityConstants.AuthMethodSms,
+            SmsUserLoginId = userLogin.Id, AuthTime = now, LastSeenAt = now,
+            IdleExpiresAt = now.AddMinutes(30), AbsoluteExpiresAt = now.AddHours(1)
+        });
+        foreach (var token in new[] { smsToken, wechatToken, ldapToken })
+        {
+            token.IdentitySessionId = sessionId;
+            token.AuthTime = now;
+            token.Scope = "openid offline_access";
+            context.RefreshTokens.Add(token);
+        }
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         context.ChangeTracker.Clear();
 
@@ -279,7 +289,6 @@ public sealed class AdminAppCancellationDatabaseContractTests
         return new RefreshTokenEntity
         {
             Id = id,
-            // PS-07: a directly seeded legacy row is the singleton root of its own family.
             FamilyId = id,
             AccountId = accountId,
             AppId = appId,

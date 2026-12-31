@@ -211,7 +211,7 @@ public sealed class SmsSessionApplicationOperationTests
         var refreshed = await harness.Refresh().RotateAsync(
             await harness.ApplicationAsync(AppA), RefreshForm(redeemed.RefreshToken!), false, null, null,
             TestContext.Current.CancellationToken);
-        var rotation = refreshed.Outcome!;
+        var rotation = refreshed;
         Assert.True(rotation.IsSuccess);
         AssertIdToken(rotation.IdToken, expectedName, nickname, expectNonce: false);
         AssertAccessToken(rotation.AccessToken, nickname ?? expectedName);
@@ -634,8 +634,7 @@ public sealed class SmsSessionApplicationOperationTests
             var dispatch = await Refresh().RotateAsync(
                 await ApplicationAsync(appId), RefreshForm(refreshToken), false, null, null,
                 TestContext.Current.CancellationToken);
-            Assert.True(dispatch.Handled);
-            return dispatch.Outcome!;
+            return dispatch;
         }
 
         public async Task BreakAsync(AdmissionBreak change)
