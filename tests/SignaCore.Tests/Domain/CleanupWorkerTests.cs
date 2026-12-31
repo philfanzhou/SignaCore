@@ -15,7 +15,6 @@ namespace SignaCore.Tests.Domain;
 public class CleanupWorkerTests
 {
     private static Mock<IServiceProvider> CreateMockServiceProvider(
-        Mock<IRefreshTokenRepository>? refreshTokenRepoMock = null,
         Mock<IAppRegistrationRepository>? appRegRepoMock = null,
         Mock<ISecurityKeyRepository>? securityKeyRepoMock = null,
         Mock<ILoginAttemptRepository>? loginAttemptRepoMock = null,
@@ -30,9 +29,6 @@ public class CleanupWorkerTests
     {
         var serviceProviderMock = new Mock<IServiceProvider>();
 
-        serviceProviderMock
-            .Setup(sp => sp.GetService(typeof(IRefreshTokenRepository)))
-            .Returns((refreshTokenRepoMock ?? new Mock<IRefreshTokenRepository>()).Object);
         serviceProviderMock
             .Setup(sp => sp.GetService(typeof(IAppRegistrationRepository)))
             .Returns((appRegRepoMock ?? new Mock<IAppRegistrationRepository>()).Object);
@@ -122,44 +118,8 @@ public class CleanupWorkerTests
     }
 
     [Fact]
-    public async Task CleanupExpiredDataAsync_RemovesExpiredAndRevokedTokens()
-    {
-        var refreshTokenRepoMock = new Mock<IRefreshTokenRepository>();
-        refreshTokenRepoMock.Setup(r => r.RemoveExpiredAndRevokedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(5);
-
-        var appRegRepoMock = new Mock<IAppRegistrationRepository>();
-        appRegRepoMock.Setup(r => r.DeactivateExpiredCallbacksAsync(
-            It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>())).ReturnsAsync(0);
-
-        var securityKeyRepoMock = new Mock<ISecurityKeyRepository>();
-        securityKeyRepoMock.Setup(r => r.RemoveExpiredInactiveAsync(It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        var loginAttemptRepoMock = new Mock<ILoginAttemptRepository>();
-        loginAttemptRepoMock.Setup(r => r.RemoveExpiredAsync(
-            It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-
-        var serviceProviderMock = CreateMockServiceProvider(refreshTokenRepoMock, appRegRepoMock, securityKeyRepoMock, loginAttemptRepoMock);
-        var scopeFactoryMock = CreateMockScopeFactory(serviceProviderMock);
-        var keyManagerMock = new Mock<IKeyManager>();
-        keyManagerMock.Setup(k => k.NeedsKeyRotationAsync(It.IsAny<CancellationToken>())).ReturnsAsync(false);
-
-        var worker = new CleanupWorker(serviceProviderMock.Object, keyManagerMock.Object, NullLogger<CleanupWorker>.Instance);
-
-        await RunWorkerUntilAsync(
-            worker,
-            () => refreshTokenRepoMock.Invocations.Count > 0);
-
-        refreshTokenRepoMock.Verify(
-            r => r.RemoveExpiredAndRevokedAsync(It.IsAny<CancellationToken>()),
-            Times.AtLeastOnce);
-    }
-
-    [Fact]
     public async Task CleanupExpiredDataAsync_DeactivatesExpiredAppRegistrations()
     {
-        var refreshTokenRepoMock = new Mock<IRefreshTokenRepository>();
-        refreshTokenRepoMock.Setup(r => r.RemoveExpiredAndRevokedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(0);
 
         var appRegRepoMock = new Mock<IAppRegistrationRepository>();
         appRegRepoMock.Setup(r => r.DeactivateExpiredCallbacksAsync(
@@ -173,7 +133,7 @@ public class CleanupWorkerTests
         loginAttemptRepoMock.Setup(r => r.RemoveExpiredAsync(
             It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
 
-        var serviceProviderMock = CreateMockServiceProvider(refreshTokenRepoMock, appRegRepoMock, securityKeyRepoMock, loginAttemptRepoMock);
+        var serviceProviderMock = CreateMockServiceProvider(appRegRepoMock, securityKeyRepoMock, loginAttemptRepoMock);
         var scopeFactoryMock = CreateMockScopeFactory(serviceProviderMock);
         var keyManagerMock = new Mock<IKeyManager>();
         keyManagerMock.Setup(k => k.NeedsKeyRotationAsync(It.IsAny<CancellationToken>())).ReturnsAsync(false);
@@ -191,8 +151,6 @@ public class CleanupWorkerTests
     [Fact]
     public async Task CleanupExpiredDataAsync_RemovesExpiredInactiveKeys()
     {
-        var refreshTokenRepoMock = new Mock<IRefreshTokenRepository>();
-        refreshTokenRepoMock.Setup(r => r.RemoveExpiredAndRevokedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(0);
 
         var appRegRepoMock = new Mock<IAppRegistrationRepository>();
         appRegRepoMock.Setup(r => r.DeactivateExpiredCallbacksAsync(
@@ -206,7 +164,7 @@ public class CleanupWorkerTests
         loginAttemptRepoMock.Setup(r => r.RemoveExpiredAsync(
             It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
 
-        var serviceProviderMock = CreateMockServiceProvider(refreshTokenRepoMock, appRegRepoMock, securityKeyRepoMock, loginAttemptRepoMock);
+        var serviceProviderMock = CreateMockServiceProvider(appRegRepoMock, securityKeyRepoMock, loginAttemptRepoMock);
         var scopeFactoryMock = CreateMockScopeFactory(serviceProviderMock);
         var keyManagerMock = new Mock<IKeyManager>();
         keyManagerMock.Setup(k => k.NeedsKeyRotationAsync(It.IsAny<CancellationToken>())).ReturnsAsync(false);
@@ -225,8 +183,6 @@ public class CleanupWorkerTests
     [Fact]
     public async Task CleanupExpiredDataAsync_CleansUpExpiredLoginAttempts()
     {
-        var refreshTokenRepoMock = new Mock<IRefreshTokenRepository>();
-        refreshTokenRepoMock.Setup(r => r.RemoveExpiredAndRevokedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(0);
 
         var appRegRepoMock = new Mock<IAppRegistrationRepository>();
         appRegRepoMock.Setup(r => r.DeactivateExpiredCallbacksAsync(
@@ -240,7 +196,7 @@ public class CleanupWorkerTests
         loginAttemptRepoMock.Setup(r => r.RemoveExpiredAsync(
             It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
 
-        var serviceProviderMock = CreateMockServiceProvider(refreshTokenRepoMock, appRegRepoMock, securityKeyRepoMock, loginAttemptRepoMock);
+        var serviceProviderMock = CreateMockServiceProvider(appRegRepoMock, securityKeyRepoMock, loginAttemptRepoMock);
         var scopeFactoryMock = CreateMockScopeFactory(serviceProviderMock);
         var keyManagerMock = new Mock<IKeyManager>();
         keyManagerMock.Setup(k => k.NeedsKeyRotationAsync(It.IsAny<CancellationToken>())).ReturnsAsync(false);
@@ -258,8 +214,6 @@ public class CleanupWorkerTests
     [Fact]
     public async Task CleanupExpiredDataAsync_RemovesExpiredAuthorizationRequests()
     {
-        var refreshTokenRepoMock = new Mock<IRefreshTokenRepository>();
-        refreshTokenRepoMock.Setup(r => r.RemoveExpiredAndRevokedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(0);
 
         var appRegRepoMock = new Mock<IAppRegistrationRepository>();
         appRegRepoMock.Setup(r => r.DeactivateExpiredCallbacksAsync(
@@ -279,7 +233,6 @@ public class CleanupWorkerTests
             .ReturnsAsync(4);
 
         var serviceProviderMock = CreateMockServiceProvider(
-            refreshTokenRepoMock,
             appRegRepoMock,
             securityKeyRepoMock,
             loginAttemptRepoMock,
@@ -597,8 +550,6 @@ public class CleanupWorkerTests
     [Fact]
     public async Task CleanupExpiredDataAsync_WhenKeyNeedsRotation_RotatesKey()
     {
-        var refreshTokenRepoMock = new Mock<IRefreshTokenRepository>();
-        refreshTokenRepoMock.Setup(r => r.RemoveExpiredAndRevokedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(0);
 
         var appRegRepoMock = new Mock<IAppRegistrationRepository>();
         appRegRepoMock.Setup(r => r.DeactivateExpiredCallbacksAsync(
@@ -612,7 +563,7 @@ public class CleanupWorkerTests
         loginAttemptRepoMock.Setup(r => r.RemoveExpiredAsync(
             It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
 
-        var serviceProviderMock = CreateMockServiceProvider(refreshTokenRepoMock, appRegRepoMock, securityKeyRepoMock, loginAttemptRepoMock);
+        var serviceProviderMock = CreateMockServiceProvider(appRegRepoMock, securityKeyRepoMock, loginAttemptRepoMock);
         var scopeFactoryMock = CreateMockScopeFactory(serviceProviderMock);
         var keyManagerMock = new Mock<IKeyManager>();
         keyManagerMock.Setup(k => k.NeedsKeyRotationAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
@@ -634,8 +585,6 @@ public class CleanupWorkerTests
     [Fact]
     public async Task CleanupExpiredDataAsync_WhenKeyDoesNotNeedRotation_DoesNotRotateKey()
     {
-        var refreshTokenRepoMock = new Mock<IRefreshTokenRepository>();
-        refreshTokenRepoMock.Setup(r => r.RemoveExpiredAndRevokedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(0);
 
         var appRegRepoMock = new Mock<IAppRegistrationRepository>();
         appRegRepoMock.Setup(r => r.DeactivateExpiredCallbacksAsync(
@@ -649,7 +598,7 @@ public class CleanupWorkerTests
         loginAttemptRepoMock.Setup(r => r.RemoveExpiredAsync(
             It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
 
-        var serviceProviderMock = CreateMockServiceProvider(refreshTokenRepoMock, appRegRepoMock, securityKeyRepoMock, loginAttemptRepoMock);
+        var serviceProviderMock = CreateMockServiceProvider(appRegRepoMock, securityKeyRepoMock, loginAttemptRepoMock);
         var scopeFactoryMock = CreateMockScopeFactory(serviceProviderMock);
         var keyManagerMock = new Mock<IKeyManager>();
         keyManagerMock.Setup(k => k.NeedsKeyRotationAsync(It.IsAny<CancellationToken>())).ReturnsAsync(false);
@@ -671,18 +620,17 @@ public class CleanupWorkerTests
     public async Task ExecuteAsync_WhenRepositoryObservesStoppingCancellation_ExitsWithoutStartingLaterWork()
     {
         using var stoppingSource = new CancellationTokenSource();
-        var refreshTokenRepoMock = new Mock<IRefreshTokenRepository>();
-        refreshTokenRepoMock
-            .Setup(r => r.RemoveExpiredAndRevokedAsync(stoppingSource.Token))
-            .Returns<CancellationToken>(token =>
+        var requestStoreMock = new Mock<IAuthorizationRequestStore>();
+        requestStoreMock
+            .Setup(r => r.CleanupExpiredAsync(It.IsAny<DateTimeOffset>(), stoppingSource.Token))
+            .Returns<DateTimeOffset, CancellationToken>((_, token) =>
             {
                 stoppingSource.Cancel();
                 return Task.FromCanceled<int>(token);
             });
         var appRegRepoMock = new Mock<IAppRegistrationRepository>();
         var serviceProviderMock = CreateMockServiceProvider(
-            refreshTokenRepoMock,
-            appRegRepoMock);
+            appRegRepoMock, authorizationRequestStoreMock: requestStoreMock);
         CreateMockScopeFactory(serviceProviderMock);
         var worker = new TestableCleanupWorker(
             serviceProviderMock.Object,
@@ -691,8 +639,8 @@ public class CleanupWorkerTests
 
         await worker.RunAsync(stoppingSource.Token);
 
-        refreshTokenRepoMock.Verify(
-            r => r.RemoveExpiredAndRevokedAsync(stoppingSource.Token),
+        requestStoreMock.Verify(
+            r => r.CleanupExpiredAsync(It.IsAny<DateTimeOffset>(), stoppingSource.Token),
             Times.Once);
         appRegRepoMock.Verify(
             r => r.DeactivateExpiredCallbacksAsync(
@@ -706,10 +654,10 @@ public class CleanupWorkerTests
     {
         using var stoppingSource = new CancellationTokenSource();
         var committedBatchCount = 0;
-        var refreshTokenRepoMock = new Mock<IRefreshTokenRepository>();
-        refreshTokenRepoMock
-            .Setup(r => r.RemoveExpiredAndRevokedAsync(stoppingSource.Token))
-            .Returns<CancellationToken>(_ =>
+        var requestStoreMock = new Mock<IAuthorizationRequestStore>();
+        requestStoreMock
+            .Setup(r => r.CleanupExpiredAsync(It.IsAny<DateTimeOffset>(), stoppingSource.Token))
+            .Returns<DateTimeOffset, CancellationToken>((_, _) =>
             {
                 committedBatchCount++;
                 stoppingSource.Cancel();
@@ -717,8 +665,7 @@ public class CleanupWorkerTests
             });
         var appRegRepoMock = new Mock<IAppRegistrationRepository>();
         var serviceProviderMock = CreateMockServiceProvider(
-            refreshTokenRepoMock,
-            appRegRepoMock);
+            appRegRepoMock, authorizationRequestStoreMock: requestStoreMock);
         CreateMockScopeFactory(serviceProviderMock);
         var worker = new TestableCleanupWorker(
             serviceProviderMock.Object,
@@ -738,11 +685,11 @@ public class CleanupWorkerTests
     [Fact]
     public async Task CleanupExpiredDataAsync_WhenExceptionOccurs_ContinuesRunning()
     {
-        var refreshTokenRepoMock = new Mock<IRefreshTokenRepository>();
-        refreshTokenRepoMock.Setup(r => r.RemoveExpiredAndRevokedAsync(It.IsAny<CancellationToken>()))
+        var requestStoreMock = new Mock<IAuthorizationRequestStore>();
+        requestStoreMock.Setup(r => r.CleanupExpiredAsync(It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new Exception("Test exception"));
 
-        var serviceProviderMock = CreateMockServiceProvider(refreshTokenRepoMock);
+        var serviceProviderMock = CreateMockServiceProvider(authorizationRequestStoreMock: requestStoreMock);
         var scopeFactoryMock = CreateMockScopeFactory(serviceProviderMock);
         var keyManagerMock = new Mock<IKeyManager>();
 
@@ -752,7 +699,7 @@ public class CleanupWorkerTests
         {
             await RunWorkerUntilAsync(
                 worker,
-                () => refreshTokenRepoMock.Invocations.Count > 0);
+                () => requestStoreMock.Invocations.Count > 0);
         });
 
         Assert.Null(exception);

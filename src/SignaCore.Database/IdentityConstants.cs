@@ -49,15 +49,11 @@ public static class IdentityConstants
     public const int CleanupMaxBatchesPerRound = 100;
 
     public const string GrantTypePassword = "password";
-    public const string GrantTypeSms = "sms";
-    public const string GrantTypeWechat = "wechat_code";
     public const string GrantTypeRefreshToken = "refresh_token";
-    public const string GrantTypeLdap = "ldap";
 
     public const string AuthMethodPassword = "Password";
     public const string AuthMethodSms = "Sms";
     public const string AuthMethodWechat = "WeChat";
-    public const string AuthMethodRefreshToken = "RefreshToken";
     public const string AuthMethodLdap = "LDAP";
 
     public const string ClaimPermission = "Permission";
@@ -65,9 +61,6 @@ public static class IdentityConstants
     public const string ClaimClientId = "client_id";
 
     // Issued JWTs always use the standard short names, never .NET's long ClaimTypes.* URIs.
-    // JwtTokenService builds the JwtPayload directly instead of going through
-    // JwtSecurityTokenHandler.CreateToken, so no outbound short-name mapping happens — a claim
-    // reaches the token exactly as it is written here.
     // The long URIs are only transparent to .NET consumers with MapInboundClaims enabled; a
     // non-.NET consumer would trip over them.
     public const string ClaimSubject = "sub";

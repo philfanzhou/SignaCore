@@ -39,29 +39,6 @@ internal static class AuthTestDoubles
         return mock;
     }
 
-    public static Mock<ITokenService> TokenService()
-    {
-        var mock = new Mock<ITokenService>();
-        mock.Setup(t => t.Generate(It.IsAny<List<Claim>>(), It.IsAny<RsaSecurityKey>(), It.IsAny<int>(), It.IsAny<string?>()))
-            .Returns("token");
-        return mock;
-    }
-
-    public static Mock<IRefreshTokenService> RefreshTokenService()
-    {
-        var mock = new Mock<IRefreshTokenService>();
-        mock.Setup(s => s.HandleAsync(
-                It.IsAny<string>(),
-                It.IsAny<string?>(),
-                It.IsAny<AccountEntity>(),
-                It.IsAny<string?>(),
-                It.IsAny<Guid?>(), It.IsAny<Guid?>(), It.IsAny<Guid?>(), It.IsAny<string?>(),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync("refresh");
-        mock.Setup(s => s.RevokeAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        return mock;
-    }
-
     public static Mock<IUnitOfWork> UnitOfWork()
     {
         var mock = new Mock<IUnitOfWork>();

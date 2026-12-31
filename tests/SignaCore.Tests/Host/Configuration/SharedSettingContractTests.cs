@@ -105,10 +105,6 @@ public sealed class SharedSettingContractTests
             {
                 [SystemSettingKeys.JwtTokenExpirationHours] = "25"
             }, isDevelopment: false, expectedValid: false);
-            Add("refresh-days-below-range", new Dictionary<string, string>
-            {
-                [SystemSettingKeys.RefreshTokenExpirationDays] = "0"
-            }, isDevelopment: false, expectedValid: false);
             Add("work-factor-above-range", new Dictionary<string, string>
             {
                 [SystemSettingKeys.PasswordHasherWorkFactor] = "16"

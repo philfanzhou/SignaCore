@@ -24,7 +24,7 @@ public class CrossApplicationExchangeTests : IClassFixture<IdentityServerFixture
     }
 
     [Fact]
-    public async Task HistoricalRefreshIsRejectedWithAndWithoutDirectedTrust()
+    public async Task OtherClientsRefreshIsRejectedWithAndWithoutDirectedTrust()
     {
         var source = await SeedAppAsync("source");
         var target = await SeedAppAsync("target");
@@ -33,9 +33,20 @@ public class CrossApplicationExchangeTests : IClassFixture<IdentityServerFixture
         var ct = TestContext.Current.CancellationToken;
         using var scope = _fixture.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
+        var account = await _fixture.GetAdminAccountIdAsync();
+        var password = await db.PasswordCredentials.FirstAsync(p => p.AccountId == account, ct);
+        var session = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        db.IdentitySessions.Add(new IdentitySessionEntity
+        {
+            Id = session, AccountId = account, PasswordCredentialId = password.Id,
+            AuthMethod = IdentityConstants.AuthMethodPassword, AuthTime = now, LastSeenAt = now,
+            IdleExpiresAt = now.AddMinutes(30), AbsoluteExpiresAt = now.AddHours(1)
+        });
         db.RefreshTokens.Add(new RefreshTokenEntity
         {
-            Id = id, FamilyId = id, AccountId = await _fixture.GetAdminAccountIdAsync(),
+            Id = id, FamilyId = id, AccountId = account,
+            IdentitySessionId = session, AuthTime = now, Scope = "openid offline_access",
             AppId = source.AppId, TokenValue = RefreshTokenDigest.Compute(raw),
             CreatedAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.UtcNow.AddDays(1)
         });
@@ -43,7 +54,6 @@ public class CrossApplicationExchangeTests : IClassFixture<IdentityServerFixture
 
         await AssertRejectedAsync(target);
         await AddExchangeTrustAsync(target.AppId, source.AppId);
-        await AssertRejectedAsync(source);
         await AssertRejectedAsync(target);
         using var admin = await _fixture.CreateAdminHttpClientAsync();
         using var removed = await admin.DeleteAsync(

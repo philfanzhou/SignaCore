@@ -47,7 +47,7 @@ public sealed class OidcRetentionGauges
         meter.CreateObservableGauge(
             "oidc.retention.interactive_family",
             () => ObserveCount(
-                db => db.RefreshTokens.CountAsync(token => token.IdentitySessionId != null)),
+                db => db.RefreshTokens.CountAsync()),
             "count",
             "Retained interactive refresh family members");
     }

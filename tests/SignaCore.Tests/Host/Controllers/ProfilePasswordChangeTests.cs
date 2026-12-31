@@ -22,8 +22,7 @@ namespace SignaCore.Tests.Host.Controllers;
 /// <summary>
 /// The self-service password change (<c>POST /api/profile/password</c>): the single transaction
 /// that owns the new credential hash, every promised revocation (all identity sessions with the
-/// canonical reason <c>password_changed</c> including the caller's own, all interactive families,
-/// all legacy refresh tokens), and the audit row — plus the re-authentication boundary: a wrong
+/// canonical reason <c>password_changed</c> including the caller's own, all interactive families), and the audit row — plus the re-authentication boundary: a wrong
 /// current password is a generic failure on the shared failed-attempt path with no writes, and it
 /// is indistinguishable from an account without a password credential. While the credential
 /// username is under a login lockout, the current password is never verified — the same generic
@@ -67,13 +66,9 @@ public sealed class ProfilePasswordChangeTests
         Assert.NotNull(session.RevokedAt);
         Assert.Equal("password_changed", session.RevocationReason);
 
-        // Interactive family and legacy rows are both revoked.
         var familyRoot = await database.Context.RefreshTokens.AsNoTracking()
             .SingleAsync(row => row.Id == seed.FamilyRootId, TestContext.Current.CancellationToken);
         Assert.True(familyRoot.IsRevoked);
-        var legacy = await database.Context.RefreshTokens.AsNoTracking()
-            .SingleAsync(row => row.Id == seed.LegacyTokenId, TestContext.Current.CancellationToken);
-        Assert.True(legacy.IsRevoked);
 
         // The audit row committed with the state, carrying only bounded counts in the description.
         var audit = Assert.Single(await SharedAuditTable.ReadAsync(
@@ -81,7 +76,6 @@ public sealed class ProfilePasswordChangeTests
         Assert.Equal("password_changed", audit.Action);
         Assert.Contains("revoked sessions: 1", audit.SecurityDescription, StringComparison.Ordinal);
         Assert.Contains("revoked family members: 1", audit.SecurityDescription, StringComparison.Ordinal);
-        Assert.Contains("revoked legacy tokens: 1", audit.SecurityDescription, StringComparison.Ordinal);
 
         // Canary: no plaintext password and no hash in the audit row or the response.
         foreach (var canary in new[] { CurrentPassword, NewPassword, credential.PasswordHash })
@@ -248,9 +242,6 @@ public sealed class ProfilePasswordChangeTests
         var familyRoot = await database.Context.RefreshTokens.AsNoTracking()
             .SingleAsync(row => row.Id == seed.FamilyRootId, TestContext.Current.CancellationToken);
         Assert.True(familyRoot.IsRevoked);
-        var legacy = await database.Context.RefreshTokens.AsNoTracking()
-            .SingleAsync(row => row.Id == seed.LegacyTokenId, TestContext.Current.CancellationToken);
-        Assert.True(legacy.IsRevoked);
 
         var audit = Assert.Single(await SharedAuditTable.ReadAsync(
             database.Context, TestContext.Current.CancellationToken));
@@ -339,7 +330,7 @@ public sealed class ProfilePasswordChangeTests
         // collaborators are never reached.
         var result = await controller.ChangePassword(
             new ChangePasswordRequest(CurrentPassword, NewPassword),
-            null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!,
+            null!, null!, null!, null!, null!, null!, null!, null!, null!, null!,
             TestContext.Current.CancellationToken);
 
         Assert.IsType<UnauthorizedResult>(result);
@@ -371,7 +362,6 @@ public sealed class ProfilePasswordChangeTests
             new RefreshTokenFamilyStore(
                 refreshTokens, unitOfWork,
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<RefreshTokenFamilyStore>.Instance),
-            refreshTokens,
             context,
             unitOfWork,
             audit,
@@ -407,8 +397,7 @@ public sealed class ProfilePasswordChangeTests
         Guid CredentialId,
         string Username,
         Guid SessionId,
-        Guid FamilyRootId,
-        Guid LegacyTokenId);
+        Guid FamilyRootId);
 
     private static async Task<Seed> SeedAsync(IdentityDbContext context)
     {
@@ -417,7 +406,6 @@ public sealed class ProfilePasswordChangeTests
         var username = $"pwd_change_{accountId:N}";
         var sessionId = Guid.NewGuid();
         var familyRootId = Guid.NewGuid();
-        var legacyTokenId = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
         var hasher = FastHasher();
         context.Accounts.Add(new AccountEntity { Id = accountId, IsActive = true, CreatedAt = now });
@@ -454,20 +442,9 @@ public sealed class ProfilePasswordChangeTests
             Scope = "openid profile offline_access",
             AuthTime = now.AddMinutes(-5)
         });
-        context.RefreshTokens.Add(new RefreshTokenEntity
-        {
-            Id = legacyTokenId,
-            FamilyId = legacyTokenId,
-            AccountId = accountId,
-            AppId = "pwd-change-app",
-            TokenValue = RefreshTokenDigest.Compute("pwd-change-legacy-" + legacyTokenId.ToString("N")),
-            CreatedAt = now,
-            ExpiresAt = now.AddDays(7),
-            IsRevoked = false
-        });
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         context.ChangeTracker.Clear();
-        return new Seed(accountId, credentialId, username, sessionId, familyRootId, legacyTokenId);
+        return new Seed(accountId, credentialId, username, sessionId, familyRootId);
     }
 
     private static async Task AssertCleanRollbackAsync(
@@ -490,9 +467,6 @@ public sealed class ProfilePasswordChangeTests
         var familyRoot = await context.RefreshTokens.AsNoTracking()
             .SingleAsync(row => row.Id == seed.FamilyRootId, TestContext.Current.CancellationToken);
         Assert.False(familyRoot.IsRevoked);
-        var legacy = await context.RefreshTokens.AsNoTracking()
-            .SingleAsync(row => row.Id == seed.LegacyTokenId, TestContext.Current.CancellationToken);
-        Assert.False(legacy.IsRevoked);
 
         Assert.Empty(await SharedAuditTable.ReadAsync(context, TestContext.Current.CancellationToken));
 
@@ -529,7 +503,7 @@ public sealed class ProfilePasswordChangeTests
         context.ChangeTracker.Clear();
     }
 
-    /// <summary>The locked-out rejection wrote nothing: the hash, sessions, families, legacy tokens,
+    /// <summary>The locked-out rejection wrote nothing: the hash, sessions, families,
     /// audit table, and the shared failed-attempt/lockout row are all byte-for-byte unchanged.
     /// </summary>
     private static async Task AssertLockedOutStateUntouchedAsync(
@@ -552,9 +526,6 @@ public sealed class ProfilePasswordChangeTests
         var familyRoot = await context.RefreshTokens.AsNoTracking()
             .SingleAsync(row => row.Id == seed.FamilyRootId, TestContext.Current.CancellationToken);
         Assert.False(familyRoot.IsRevoked);
-        var legacy = await context.RefreshTokens.AsNoTracking()
-            .SingleAsync(row => row.Id == seed.LegacyTokenId, TestContext.Current.CancellationToken);
-        Assert.False(legacy.IsRevoked);
 
         Assert.Empty(await SharedAuditTable.ReadAsync(context, TestContext.Current.CancellationToken));
 

@@ -506,9 +506,6 @@ internal sealed class SmsVerificationBarrier
 
     private sealed class PausedOtpService(DbOtpService inner, SmsVerificationBarrier barrier) : IOtpService
     {
-        public Task<string> GenerateAndSendAsync(Guid appRegistrationId, string phoneE164, string profileKey,
-            CancellationToken cancellationToken = default) =>
-            inner.GenerateAndSendAsync(appRegistrationId, phoneE164, profileKey, cancellationToken);
         public Task<OtpSendOutcome> TrySendAsync(Guid appRegistrationId, string phoneE164, string profileKey,
             CancellationToken cancellationToken = default) =>
             inner.TrySendAsync(appRegistrationId, phoneE164, profileKey, cancellationToken);

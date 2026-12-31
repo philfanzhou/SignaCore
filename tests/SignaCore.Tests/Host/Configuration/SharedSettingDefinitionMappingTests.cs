@@ -22,7 +22,6 @@ public sealed partial class SharedSettingDefinitionMappingTests
         // ---- Token policy ----
         { "Jwt:Audience", "jwt.audience" },
         { "Jwt:TokenExpirationHours", "jwt.token_expiration_hours" },
-        { "RefreshToken:ExpirationDays", "refresh_token.expiration_days" },
         { "PasswordHasher:WorkFactor", "password_hasher.work_factor" },
         // ---- Administrative console ----
         { "AdminWeb:AllowedOrigins", "admin_web.allowed_origins" },
@@ -88,7 +87,6 @@ public sealed partial class SharedSettingDefinitionMappingTests
         // ---- Token policy ----
         { "jwt.audience", "String", false, true, "SignaCore.Services" },
         { "jwt.token_expiration_hours", "Number", false, true, "2" },
-        { "refresh_token.expiration_days", "Number", false, true, "7" },
         { "password_hasher.work_factor", "Number", false, true, "11" },
         // ---- Administrative console ----
         { "admin_web.allowed_origins", "Json", false, false, null },
@@ -253,7 +251,6 @@ public sealed partial class SharedSettingDefinitionMappingTests
 
     [Theory]
     [InlineData("jwt.token_expiration_hours", 1, 24)]
-    [InlineData("refresh_token.expiration_days", 1, 365)]
     [InlineData("password_hasher.work_factor", 10, 15)]
     public void LegacyRanges_AreRegisteredAsNumberRangeConstraints(string key, int minimum, int maximum)
     {
@@ -266,7 +263,6 @@ public sealed partial class SharedSettingDefinitionMappingTests
 
     [Theory]
     [InlineData("jwt.token_expiration_hours")]
-    [InlineData("refresh_token.expiration_days")]
     [InlineData("password_hasher.work_factor")]
     [InlineData("sms.otp_ttl_seconds")]
     [InlineData("sms.max_attempts")]

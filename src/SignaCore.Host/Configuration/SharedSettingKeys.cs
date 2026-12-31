@@ -21,7 +21,6 @@ internal static class SharedSettingKeys
             // ---- Token policy ----
             [SystemSettingKeys.JwtAudience] = "jwt.audience",
             [SystemSettingKeys.JwtTokenExpirationHours] = "jwt.token_expiration_hours",
-            [SystemSettingKeys.RefreshTokenExpirationDays] = "refresh_token.expiration_days",
             [SystemSettingKeys.PasswordHasherWorkFactor] = "password_hasher.work_factor",
 
             // ---- Administrative console ----

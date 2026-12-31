@@ -56,7 +56,7 @@ public class AuthMetrics
     /// </summary>
     public static class OidcMetricEndpoints
     {
-        /// <summary>The code-redemption and legacy-grant half of <c>POST /oauth2/token</c>.</summary>
+        /// <summary>The authorization code redemption branch of <c>POST /oauth2/token</c>.</summary>
         public const string Token = "token";
 
         /// <summary>The interactive refresh half of <c>POST /oauth2/token</c>.</summary>

@@ -1,4 +1,3 @@
-using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
@@ -43,42 +42,11 @@ public class DbOtpService : IOtpService
         _macKey = options.DecodeHmacKey();
     }
 
-    public async Task<string> GenerateAndSendAsync(
-        Guid appRegistrationId,
-        string phoneE164,
-        string profileKey,
-        CancellationToken cancellationToken = default)
-    {
-        var attempt = await SendCoreAsync(appRegistrationId, phoneE164, profileKey, cancellationToken);
-        if (attempt.Outcome == OtpSendOutcome.Sent) return attempt.Code!;
-
-        // The legacy contract: a closed rejection surfaces as its fixed message, and a failure that
-        // originated elsewhere (profile resolution, a provider exception) is rethrown unchanged.
-        attempt.Failure?.Throw();
-        throw new InvalidOperationException(attempt.Message);
-    }
-
     public async Task<OtpSendOutcome> TrySendAsync(
         Guid appRegistrationId,
         string phoneE164,
         string profileKey,
         CancellationToken cancellationToken = default)
-    {
-        var attempt = await SendCoreAsync(appRegistrationId, phoneE164, profileKey, cancellationToken);
-        return attempt.Outcome;
-    }
-
-    /// <summary>
-    /// The one send implementation behind both entry points. The limit checks and the profile
-    /// resolution run before any write; the pre-delivery state commits before the provider is
-    /// called; the successful delivery state is staged for the caller's commit. Caller
-    /// cancellation and failures outside the closed outcomes propagate unchanged.
-    /// </summary>
-    private async Task<SendAttempt> SendCoreAsync(
-        Guid appRegistrationId,
-        string phoneE164,
-        string profileKey,
-        CancellationToken cancellationToken)
     {
         var phone = MainlandChinaPhoneNumber.Normalize(phoneE164);
         var now = DateTimeOffset.UtcNow;
@@ -91,9 +59,9 @@ public class DbOtpService : IOtpService
         {
             (sender, profile) = _senderResolver.Resolve(profileKey);
         }
-        catch (InvalidOperationException exception)
+        catch (InvalidOperationException)
         {
-            return SendAttempt.Failed(OtpSendOutcome.ProfileMissing, ExceptionDispatchInfo.Capture(exception));
+            return OtpSendOutcome.ProfileMissing;
         }
 
         var code = RandomNumberGenerator.GetInt32(OtpCodeLowerBound, OtpCodeUpperBoundExclusive).ToString();
@@ -118,9 +86,7 @@ public class DbOtpService : IOtpService
         }
         catch (Microsoft.EntityFrameworkCore.DbUpdateException)
         {
-            return SendAttempt.Rejected(
-                OtpSendOutcome.ResendInterval,
-                "A verification code is already being sent. Please try again later.");
+            return OtpSendOutcome.ResendInterval;
         }
 
         try
@@ -138,21 +104,19 @@ public class DbOtpService : IOtpService
             _logger.LogWarning(
                 "SMS provider rejected delivery: Provider={Provider}, Code={ProviderCode}, Phone={Phone}",
                 sender.Provider, exception.ProviderCode, SensitiveDataMasker.MaskPhone(phone));
-            return SendAttempt.Rejected(
-                OtpSendOutcome.ProviderFailed,
-                "SMS provider rejected the verification-code request.");
+            return OtpSendOutcome.ProviderFailed;
         }
         catch (Exception exception) when (
             exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             // Any other provider failure leaves the committed PendingDelivery state as it was.
-            return SendAttempt.Failed(OtpSendOutcome.ProviderFailed, ExceptionDispatchInfo.Capture(exception));
+            return OtpSendOutcome.ProviderFailed;
         }
 
         _logger.LogInformation(
             "OTP generated and sent: AppRegistrationId={AppRegistrationId}, Provider={Provider}, Phone={Phone}, TTL={Ttl}s",
             appRegistrationId, sender.Provider, SensitiveDataMasker.MaskPhone(phone), _options.OtpTtlSeconds);
-        return SendAttempt.Delivered(code);
+        return OtpSendOutcome.Sent;
     }
 
     public async Task<OtpVerificationResult> VerifyAsync(
@@ -211,17 +175,17 @@ public class DbOtpService : IOtpService
         return Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes($"{appRegistrationId:N}|{phone}|{code}")));
     }
 
-    private SendAttempt? CheckSendLimits(OtpEntity? otp, DateTimeOffset now)
+    private OtpSendOutcome? CheckSendLimits(OtpEntity? otp, DateTimeOffset now)
     {
         if (otp == null) return null;
         if (otp.LockoutUntil > now)
-            return SendAttempt.Rejected(OtpSendOutcome.Locked, "Too many verification attempts. Please try again later.");
+            return OtpSendOutcome.Locked;
         if (now - otp.CreatedAt < TimeSpan.FromSeconds(_options.MinSendIntervalSeconds))
-            return SendAttempt.Rejected(OtpSendOutcome.ResendInterval, "Verification code requested too frequently.");
+            return OtpSendOutcome.ResendInterval;
         if (now - otp.HourWindowStartedAt < HourlySendWindow && otp.HourSendCount >= _options.MaxSendsPerHour)
-            return SendAttempt.Rejected(OtpSendOutcome.HourlyWindow, "Hourly verification-code limit exceeded.");
+            return OtpSendOutcome.HourlyWindow;
         if (now - otp.DayWindowStartedAt < DailySendWindow && otp.DaySendCount >= _options.MaxSendsPerDay)
-            return SendAttempt.Rejected(OtpSendOutcome.DailyWindow, "Daily verification-code limit exceeded.");
+            return OtpSendOutcome.DailyWindow;
         return null;
     }
 
@@ -242,21 +206,4 @@ public class DbOtpService : IOtpService
         else otp.DaySendCount++;
     }
 
-    /// <summary>
-    /// One send result: the delivered code, or a closed outcome with either the fixed legacy
-    /// message or the original failure the legacy entry point rethrows unchanged.
-    /// </summary>
-    private sealed record SendAttempt(
-        OtpSendOutcome Outcome,
-        string? Code,
-        string? Message,
-        ExceptionDispatchInfo? Failure)
-    {
-        public static SendAttempt Delivered(string code) => new(OtpSendOutcome.Sent, code, null, null);
-
-        public static SendAttempt Rejected(OtpSendOutcome outcome, string message) => new(outcome, null, message, null);
-
-        public static SendAttempt Failed(OtpSendOutcome outcome, ExceptionDispatchInfo failure) =>
-            new(outcome, null, null, failure);
     }
-}

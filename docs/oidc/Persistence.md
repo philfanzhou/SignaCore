@@ -1,6 +1,10 @@
 # Interactive Persistence and Family Migration
 
-**Status: target design.** Read the [directory boundary](./README.md), the
+> Historical design. [RetireDirectGrants](../database/migrations.md#retiredirectgrants)
+> supersedes the singleton backfill and rollback guidance below. The
+> [current schema](../database/tables/refresh_tokens.md) requires session-bound families.
+
+**Original target design.** Read the [directory boundary](./README.md), the
 [canonical model](./CanonicalSemanticModel.md), and
 [interactive refresh families](./RefreshTokens.md) first.
 

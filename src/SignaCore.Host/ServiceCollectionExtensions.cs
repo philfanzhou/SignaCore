@@ -101,9 +101,6 @@ public static class ServiceCollectionExtensions
         }
 
         // ---- Token Service ----
-        services.AddSingleton<ITokenService, JwtTokenService>();
-        // The standalone PS-13 constructor of the interactive access token: pure and stateless,
-        // so it shares the ITokenService singleton lifetime; no current grant reads it.
         services.AddSingleton<IInteractiveAccessTokenFactory, InteractiveAccessTokenFactory>();
         // The standalone PS-12 constructor of the interactive ID token: same pure shape and
         // lifetime, with a fully separate claim and type policy.
@@ -113,12 +110,6 @@ public static class ServiceCollectionExtensions
         services.RegisterPasswordHashingDefaults(configuration);
 
         // ---- Refresh Token Options ----
-        var refreshTokenOptions = services.RegisterSingleton(new RefreshTokenOptions
-        {
-            RefreshTokenExpirationDays = int.Parse(configuration["RefreshToken:ExpirationDays"] ?? "7")
-        });
-        refreshTokenOptions.Validate();
-
         // ---- LDAP / Active Directory ----
         var ldapOptions = configuration.GetSection(LdapOptions.SectionName).Get<LdapOptions>() ?? new LdapOptions();
         ldapOptions.Validate();
@@ -265,7 +256,6 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IUserQueryService, UserQueryService>();
 
         // ---- Refresh Token Service ----
-        services.AddScoped<IRefreshTokenService, RefreshTokenService>();
         services.AddScoped<IAccountLoginInfoService, AccountLoginInfoService>();
 
         // ---- Rate Limiting (ASP.NET Core built-in) ----
@@ -431,14 +421,7 @@ public static class ServiceCollectionExtensions
             };
         });
 
-        // ---- Validators (Auto-registered) ----
         services.AddScoped<IIdentityValidator, PasswordValidator>();
-        services.AddScoped<IIdentityValidator, SmsValidator>();
-        services.AddScoped<IIdentityValidator, WechatValidator>();
-        services.AddScoped<IIdentityValidator, LdapValidator>();
-
-        // ---- Validator Factory (auto-builds dictionary from injected validators) ----
-        services.AddScoped<ValidatorFactory>();
 
         services.AddScoped<AccessTokenDelegation>();
 
@@ -745,7 +728,7 @@ public static class ServiceCollectionExtensions
     /// Resolves the SMS bypass allow-list. The configuration section holds either a JSON array
     /// (as the database snapshot and Consul KV provide) or a comma-separated string; both forms
     /// are supported.
-    /// An empty list is returned when it is not configured, and then <c>SmsValidator</c> admits no
+    /// An empty list is returned when it is not configured, and then SMS verification admits no
     /// number at all, even with a BypassCode configured.
     /// </summary>
     internal static IReadOnlyList<string> ResolveBypassPhones(IConfiguration configuration)

@@ -491,14 +491,12 @@ const { tokenModalOpen } = useAdminSecurity();
         <template v-else-if="appTab === 'trust'"
           ><div class="drawer-section risk-section">
             <div class="section-heading">
-              <h3>跨应用刷新信任</h3>
-              <span>允许使用来源应用的刷新令牌</span>
+              <h3>访问令牌委托信任</h3>
+              <span>管理可申请委托的来源应用</span>
             </div>
             <p class="section-description">
-              信任关系是单向的。使用有效的来源刷新令牌可为同一账号创建当前应用会话，
-              仍须通过账号状态、令牌来源和当前应用登录许可等检查。业务权限由当前应用的回调和授权规则决定。
-              此操作不轮换或撤销来源令牌；新令牌可在当前应用继续刷新，但不能再用于其他应用。
-              撤销信任不会结束通过该信任已创建的当前应用会话。
+              信任关系是单向的。添加来源应用后，还需单独批准委托并配置委托策略。
+              此处的信任关系不授予登录、跨应用刷新或门户切换权限。
             </p>
             <div class="drawer-inline-form">
               <input

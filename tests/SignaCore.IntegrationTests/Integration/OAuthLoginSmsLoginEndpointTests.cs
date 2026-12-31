@@ -949,9 +949,6 @@ public sealed class OAuthLoginSmsLoginEndpointTests : IClassFixture<IdentityServ
     /// </summary>
     private sealed class ReplacingOtpService(DbOtpService inner, IdentityDbContext context) : IOtpService
     {
-        public Task<string> GenerateAndSendAsync(Guid appRegistrationId, string phoneE164, string profileKey,
-            CancellationToken cancellationToken = default) =>
-            inner.GenerateAndSendAsync(appRegistrationId, phoneE164, profileKey, cancellationToken);
 
         public Task<OtpSendOutcome> TrySendAsync(Guid appRegistrationId, string phoneE164, string profileKey,
             CancellationToken cancellationToken = default) =>

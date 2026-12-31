@@ -21,8 +21,6 @@ public class IdentityDbContext : DbContext, IServiceDbContext
     public DbSet<EmbeddedTransaction> EmbeddedTransactions => Set<EmbeddedTransaction>();
     public DbSet<EmbeddedApproval> EmbeddedApprovals => Set<EmbeddedApproval>();
     public DbSet<EmbeddedTrust> EmbeddedTrusts => Set<EmbeddedTrust>();
-    public DbSet<BrowserSessionTrust> BrowserSessionTrusts => Set<BrowserSessionTrust>();
-    public DbSet<BrowserSessionTicket> BrowserSessionTickets => Set<BrowserSessionTicket>();
     public DbSet<AccountEntity> Accounts => Set<AccountEntity>();
     public DbSet<PasswordCredentialEntity> PasswordCredentials => Set<PasswordCredentialEntity>();
     public DbSet<UserLoginEntity> UserLogins => Set<UserLoginEntity>();
@@ -103,31 +101,6 @@ public class IdentityDbContext : DbContext, IServiceDbContext
             ConfigureInstant(entity.Property(x => x.AuthTime));
         });
 
-        modelBuilder.Entity<IdentitySessionEntity>().Property(x => x.BrowserSourceId)
-            .HasColumnName("browser_source_id");
-        modelBuilder.Entity<BrowserSessionTrust>(entity =>
-        {
-            entity.ToTable("browser_session_trusts");
-            entity.HasKey(x => new { x.SourceId, x.TargetId });
-            entity.Property(x => x.SourceId).HasColumnName("source_id");
-            entity.Property(x => x.TargetId).HasColumnName("target_id");
-            entity.HasOne<AppRegistrationEntity>().WithMany().HasForeignKey(x => x.SourceId);
-            entity.HasOne<AppRegistrationEntity>().WithMany().HasForeignKey(x => x.TargetId);
-        });
-        modelBuilder.Entity<BrowserSessionTicket>(entity =>
-        {
-            entity.ToTable("browser_session_tickets");
-            entity.HasKey(x => x.Digest);
-            entity.Property(x => x.Digest).HasColumnName("digest").HasMaxLength(64);
-            entity.Property(x => x.Challenge).HasColumnName("challenge").HasMaxLength(64);
-            entity.Property(x => x.SourceId).HasColumnName("source_id");
-            entity.Property(x => x.AccountId).HasColumnName("account_id");
-            entity.Property(x => x.CredentialId).HasColumnName("credential_id");
-            entity.Property(x => x.Sms).HasColumnName("sms");
-            ConfigureInstant(entity.Property(x => x.AuthTime).HasColumnName("auth_time"));
-            entity.HasIndex(x => x.AuthTime);
-        });
-
         modelBuilder.Entity<AccountEntity>(entity =>
         {
             entity.ToTable("accounts");
@@ -201,16 +174,6 @@ public class IdentityDbContext : DbContext, IServiceDbContext
                     table.HasCheckConstraint(
                         "CK_refresh_tokens_app_id_not_empty",
                         "app_id <> ''");
-                    // PS-07/PS-06: a row is either a complete legacy row (every interactive
-                    // marker null, so only a legacy row can carry parent/consumed) or a complete
-                    // interactive row (session, scope, and auth time all present). A partial
-                    // marker is rejected on both providers.
-                    table.HasCheckConstraint(
-                        "CK_refresh_tokens_family_marker",
-                        "(identity_session_id IS NULL AND scope IS NULL AND auth_time IS NULL "
-                        + "AND consumed_at IS NULL AND parent_id IS NULL) "
-                        + "OR (identity_session_id IS NOT NULL AND scope IS NOT NULL "
-                        + "AND auth_time IS NOT NULL)");
                     // PS-06: a root names itself and has no parent; a child names another row as
                     // both its root and its immediate parent, and is never its own parent.
                     table.HasCheckConstraint(
@@ -226,10 +189,6 @@ public class IdentityDbContext : DbContext, IServiceDbContext
             entity.Property(e => e.IsRevoked).HasColumnName("is_revoked");
             ConfigureInstant(entity.Property(e => e.CreatedAt).HasColumnName("created_at"));
             entity.Property(e => e.AppId).HasColumnName("app_id").HasMaxLength(IdentityConstants.MaxAppIdLength).IsRequired();
-            entity.Property(e => e.LdapCredentialId).HasColumnName("ldap_credential_id");
-            entity.Property(e => e.SmsUserLoginId).HasColumnName("sms_user_login_id");
-            entity.Property(e => e.WechatUserLoginId).HasColumnName("wechat_user_login_id");
-            entity.Property(e => e.SourceAppId).HasColumnName("source_app_id").HasMaxLength(IdentityConstants.MaxAppIdLength);
             entity.Property(e => e.FamilyId).HasColumnName("family_id");
             entity.Property(e => e.ParentId).HasColumnName("parent_id");
             entity.Property(e => e.IdentitySessionId).HasColumnName("identity_session_id");
@@ -241,9 +200,6 @@ public class IdentityDbContext : DbContext, IServiceDbContext
             ConfigureInstant(entity.Property(e => e.AuthTime).HasColumnName("auth_time"));
             ConfigureInstant(entity.Property(e => e.ConsumedAt).HasColumnName("consumed_at"));
             entity.HasIndex(e => e.TokenValue).IsUnique();
-            entity.HasIndex(e => e.LdapCredentialId);
-            entity.HasIndex(e => e.SmsUserLoginId);
-            entity.HasIndex(e => e.WechatUserLoginId);
             entity.HasIndex(e => e.FamilyId);
             entity.HasIndex(e => e.IdentitySessionId);
             // One child per parent (PS-06): the unique nullable index is what makes a second

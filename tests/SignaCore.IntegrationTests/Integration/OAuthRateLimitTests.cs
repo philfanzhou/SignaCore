@@ -500,7 +500,6 @@ public sealed partial class OAuthRateLimitTests : IClassFixture<IdentityServerFi
     private sealed class CountingValidator(PasswordValidator inner, ValidationGate gate)
         : IIdentityValidator
     {
-        public string GrantType => "password";
 
         public Task<ValidationResult> ValidateAsync(ValidationRequest request)
         {

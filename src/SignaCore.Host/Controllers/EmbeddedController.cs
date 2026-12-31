@@ -32,7 +32,7 @@ public sealed partial class EmbeddedController(
     IdentityDbContext db, IConfiguration configuration,
     IAppRegistrationRepository apps, IAccountRepository accounts,
     IPasswordCredentialRepository passwords, ILoginAttemptRepository attempts,
-    ValidatorFactory validators, OidcLoginFailureRecorder failures,
+    IIdentityValidator passwordValidator, OidcLoginFailureRecorder failures,
     IAccountLoginInfoService loginInfo, IAuditService audit,
     ISmsAdmissionService admissions, IOtpService otp, IOtpRepository otps,
     IIdentitySessionStore sessions, IRefreshTokenFamilyStore families,

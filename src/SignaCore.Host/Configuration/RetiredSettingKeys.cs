@@ -52,6 +52,7 @@ internal static class RetiredSettingKeys
     internal static readonly IReadOnlySet<string> All =
         new HashSet<string>(StringComparer.Ordinal)
         {
+            "refresh_token.expiration_days",
             LokiAllowInsecureHttp,
             HostedLoginHttpTestOrigins,
             SecurityAllowNonHttpsIssuer,

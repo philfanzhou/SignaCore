@@ -46,14 +46,4 @@ public class OptionsValidationTests
 
         Assert.Throws<InvalidOperationException>(options.Validate);
     }
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(-1)]
-    public void RefreshTokenOptions_RejectsNonPositiveExpiration(int days)
-    {
-        var options = new RefreshTokenOptions { RefreshTokenExpirationDays = days };
-
-        Assert.Throws<InvalidOperationException>(options.Validate);
-    }
 }

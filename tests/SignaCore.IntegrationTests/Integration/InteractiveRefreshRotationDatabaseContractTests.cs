@@ -65,8 +65,7 @@ public sealed class InteractiveRefreshRotationDatabaseContractTests
             TestContext.Current.CancellationToken);
 
         Assert.Equal(1, interceptor.InjectedFailures);
-        Assert.True(dispatch.Handled);
-        Assert.True(dispatch.Outcome!.IsSuccess);
+        Assert.True(dispatch.IsSuccess);
 
         // Exactly one committed child of the presented member; the parent is consumed once; no
         // reuse audit was manufactured against this attempt's own commit.
@@ -88,9 +87,8 @@ public sealed class InteractiveRefreshRotationDatabaseContractTests
             clientIp: null,
             correlationId: null,
             TestContext.Current.CancellationToken);
-        Assert.True(second.Handled);
-        Assert.False(second.Outcome!.IsSuccess);
-        Assert.Equal("replay", second.Outcome.FailureReason);
+        Assert.False(second.IsSuccess);
+        Assert.Equal("replay", second.FailureReason);
     }
 
     [Theory]
@@ -108,7 +106,7 @@ public sealed class InteractiveRefreshRotationDatabaseContractTests
         var (_, plaintext) = await database.SeedRootMemberAsync(seed);
 
         var service = RotationDatabase.BuildService(database.BuildOptions(withInterceptor: true));
-        Task<InteractiveRefreshDispatch> Operation() =>
+        Task<InteractiveRefreshRotationOutcome> Operation() =>
             service.RotateAsync(
                 seed.Application,
                 Form(plaintext),
@@ -120,7 +118,7 @@ public sealed class InteractiveRefreshRotationDatabaseContractTests
         if (afterCommit)
         {
             var committed = await Operation();
-            Assert.True(committed.Handled && committed.Outcome!.IsSuccess);
+            Assert.True(committed.IsSuccess);
         }
         else
         {
@@ -165,9 +163,9 @@ public sealed class InteractiveRefreshRotationDatabaseContractTests
             winner.RotateAsync(seed.Application, Form(plaintext), false, null, null, TestContext.Current.CancellationToken),
             loser.RotateAsync(seed.Application, Form(plaintext), false, null, null, TestContext.Current.CancellationToken));
 
-        Assert.Equal(1, results.Count(dispatch => dispatch.Outcome!.IsSuccess));
-        var lost = Assert.Single(results, dispatch => !dispatch.Outcome!.IsSuccess);
-        Assert.Equal("replay", lost.Outcome!.FailureReason);
+        Assert.Equal(1, results.Count(dispatch => dispatch.IsSuccess));
+        var lost = Assert.Single(results, dispatch => !dispatch.IsSuccess);
+        Assert.Equal("replay", lost.FailureReason);
 
         await using var verification = new IdentityDbContext(database.BuildOptions());
         var family = await verification.RefreshTokens.AsNoTracking()
@@ -225,9 +223,9 @@ public sealed class InteractiveRefreshRotationDatabaseContractTests
                 RotationDatabase.BuildService(options).RotateAsync(seed.Application, Form(plaintext), false, null, null, TestContext.Current.CancellationToken),
                 RotationDatabase.BuildService(options).RotateAsync(seed.Application, Form(plaintext), false, null, null, TestContext.Current.CancellationToken));
 
-            Assert.Equal(1, results.Count(dispatch => dispatch.Outcome!.IsSuccess));
-            var lost = Assert.Single(results, dispatch => !dispatch.Outcome!.IsSuccess);
-            Assert.Equal("replay", lost.Outcome!.FailureReason);
+            Assert.Equal(1, results.Count(dispatch => dispatch.IsSuccess));
+            var lost = Assert.Single(results, dispatch => !dispatch.IsSuccess);
+            Assert.Equal("replay", lost.FailureReason);
 
             await using var verification = new IdentityDbContext(options);
             var family = await verification.RefreshTokens.AsNoTracking()

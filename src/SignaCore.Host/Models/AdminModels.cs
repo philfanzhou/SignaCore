@@ -151,8 +151,7 @@ public sealed record AdminUpdateAudienceModeRequest(string Mode);
 public sealed record AdminAddExchangeTrustRequest(string SourceAppId);
 
 /// <summary>
-/// One directed exchange trust: this application accepts refresh tokens issued to
-/// <paramref name="SourceAppId"/>.
+/// Directed source registration for access-token delegation.
 /// </summary>
 public sealed record AdminExchangeTrustResponse(
     string SourceAppId,

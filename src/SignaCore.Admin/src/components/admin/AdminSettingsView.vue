@@ -84,7 +84,6 @@ const settingLabels: Record<string, string> = {
   "jwt.issuer": "令牌签发者",
   "jwt.audience": "令牌受众",
   "jwt.token_expiration_hours": "访问令牌有效期（小时）",
-  "refresh_token.expiration_days": "刷新令牌有效期（天）",
   "password_hasher.work_factor": "密码哈希工作因子",
   "admin_web.allowed_origins": "管理端允许来源",
   "admin.username": "管理员标识",

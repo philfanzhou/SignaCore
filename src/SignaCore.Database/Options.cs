@@ -22,16 +22,3 @@ public class JwtOptions
         }
     }
 }
-
-public class RefreshTokenOptions
-{
-    public int RefreshTokenExpirationDays { get; set; } = 7;
-
-    public void Validate()
-    {
-        if (RefreshTokenExpirationDays <= 0)
-        {
-            throw new InvalidOperationException("RefreshTokenExpirationDays must be a positive number");
-        }
-    }
-}

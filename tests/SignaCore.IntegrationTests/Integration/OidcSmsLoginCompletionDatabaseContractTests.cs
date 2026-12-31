@@ -928,9 +928,6 @@ public sealed class OidcSmsLoginCompletionDatabaseContractTests
             CancellationToken cancellationToken = default, Func<SmsAdmission, Task>? beforeCommit = null) =>
             inner.ProvisionAsync(app, phoneE164, source, approvedBy, cancellationToken, beforeCommit);
 
-        public Task<SmsAdmission?> GrantByLoginIdAsync(
-            AppRegistrationEntity app, Guid userLoginId, SmsAccessApprovalSource source, CancellationToken cancellationToken = default) =>
-            inner.GrantByLoginIdAsync(app, userLoginId, source, cancellationToken);
     }
 
     private sealed class TestRetryingExecutionStrategy(ExecutionStrategyDependencies dependencies)

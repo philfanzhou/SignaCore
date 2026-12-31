@@ -290,7 +290,7 @@ public sealed partial class OidcMultiInstanceAcceptanceTests
         using var scope_ = host.Services.CreateScope();
         var root = await scope_.ServiceProvider.GetRequiredService<IdentityDbContext>().RefreshTokens.AsNoTracking()
             .SingleAsync(x => x.TokenValue == RefreshTokenDigest.Compute(tokens.Refresh), TestContext.Current.CancellationToken);
-        return new RefreshSeed(tokens, cookie, root.Id, root.IdentitySessionId!.Value, root.AccountId);
+        return new RefreshSeed(tokens, cookie, root.Id, root.IdentitySessionId, root.AccountId);
     }
 
     private static HttpClient RefreshClient(WebApplicationFactory<Program> host, string clientId)

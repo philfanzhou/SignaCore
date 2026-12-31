@@ -12,7 +12,6 @@ internal static class SystemSettingKeys
     public const string JwtIssuer = "Jwt:Issuer";
     public const string JwtAudience = "Jwt:Audience";
     public const string JwtTokenExpirationHours = "Jwt:TokenExpirationHours";
-    public const string RefreshTokenExpirationDays = "RefreshToken:ExpirationDays";
     public const string PasswordHasherWorkFactor = "PasswordHasher:WorkFactor";
 
     public const string AdminWebAllowedOrigins = "AdminWeb:AllowedOrigins";

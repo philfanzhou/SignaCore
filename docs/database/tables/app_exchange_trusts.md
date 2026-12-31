@@ -1,32 +1,10 @@
 # app_exchange_trusts
 
-Administered, directed trust edges that allow a refresh token issued to one application to be
-exchanged for a session at another. See
-[ADR 0003](../../adr/0003-cross-application-refresh-grant.md).
+SignaCore owns directed access-token delegation registrations. Each row has a primary key
+`id`, target `app_registration_id`, source `source_app_registration_id`, optional administrator
+`approved_by`, `created_at` and `allow_delegation` (default false). The two application
+references cascade on deletion. Each pair is unique and must have distinct endpoints.
 
-## Columns
-
-- id (UUID, primary key)
-- app_registration_id — the application that accepts the foreign refresh token
-- source_app_registration_id — the application the refresh token was issued to
-- approved_by (nullable administrator account id)
-- created_at
-
-## Relationships and invariants
-
-- Both columns reference app_registrations and cascade on delete; an edge has no meaning without
-  either endpoint.
-- (app_registration_id, source_app_registration_id) is unique.
-- A check constraint forbids self-trust: the two columns must differ.
-- The row is directed. `A` accepting tokens from `B` says nothing about `B` accepting tokens from
-  `A`; that requires a second row.
-- The edge is ignored at validation time when the source application is inactive.
-- Derived tokens may continue along directed edges. `A → B` and `B → C` permit A-to-B-to-C,
-  with current account, application and admission checks at each hop; they do not authorize a
-  direct A-to-C request. Removing B-to-C prevents the next exchange of a B-bound token.
-- An empty table means the refresh-token application binding is enforced exactly as it was before
-  this table existed, which is the default for every deployment.
-
-## Ownership
-
-SignaCore owns all writes to this table. Other services must use the HTTP API rather than direct database access.
+Delegation requires explicit approval and matching policy under
+[ADR 0012](../../adr/0012-access-token-delegation.md). This table cannot authorize refresh
+token exchange or embedded session handoff. Manage it through the admin API.

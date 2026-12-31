@@ -50,22 +50,9 @@ _Avoid_: webhook, claims provider
 ### Tokens
 
 **Refresh token**:
-A long-lived secret bound to one account and one application, exchangeable for a new access token.
-The application binding is part of its identity, not an annotation on it — see
-[ADR 0003](./docs/adr/0003-cross-application-refresh-grant.md).
-_Avoid_: session token
-
-**Cross-application refresh grant**:
-A refresh grant in which the presenting application is not the one the refresh token was issued to.
-It is permitted only along an exchange trust and mints rather than rotates. A derived token may
-continue to another application when that next directed trust and current admission both allow it.
-_Avoid_: SSO, single sign-on, token exchange
-
-The term "single sign-on" is deliberately rejected: in OAuth it denotes session reuse at an
-authorization endpoint, a surface this service does not have. Applications outside this context may
-call the user-visible feature SSO; inside it, the mechanism is a cross-application refresh grant.
+A rotating credential bound to one account, one application and one identity session.
+Only its owning client can refresh. See [ADR 0013](./docs/adr/0013-private-embedded-authentication.md).
 
 **Exchange trust**:
-An administered, directed statement that one application accepts refresh tokens issued to another.
-It scopes authentication only; it says nothing about what the resulting session may do.
-_Avoid_: trust group, federation, application group
+A directed source-to-target registration for access-token delegation. Delegation requires
+separate approval and policy. Embedded sign-in uses separate handoff trusts.

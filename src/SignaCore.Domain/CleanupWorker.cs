@@ -53,7 +53,6 @@ public class CleanupWorker : BackgroundService
         _logger.LogInformation("Starting cleanup of expired data...");
 
         using var scope = _serviceProvider.CreateScope();
-        var refreshTokenRepo = scope.ServiceProvider.GetRequiredService<IRefreshTokenRepository>();
         var appRegRepo = scope.ServiceProvider.GetRequiredService<IAppRegistrationRepository>();
         var securityKeyRepo = scope.ServiceProvider.GetRequiredService<ISecurityKeyRepository>();
         var loginAttemptRepo = scope.ServiceProvider.GetRequiredService<ILoginAttemptRepository>();
@@ -61,12 +60,6 @@ public class CleanupWorker : BackgroundService
         var authorizationRequestStore = scope.ServiceProvider.GetRequiredService<IAuthorizationRequestStore>();
         var identitySessionStore = scope.ServiceProvider.GetRequiredService<IIdentitySessionStore>();
         var otpRepo = scope.ServiceProvider.GetService<IOtpRepository>();
-
-        var deletedTokens = await refreshTokenRepo.RemoveExpiredAndRevokedAsync(cancellationToken);
-        if (deletedTokens > 0)
-        {
-            _logger.LogInformation("Deleted {Count} expired/revoked refresh tokens", deletedTokens);
-        }
 
         cancellationToken.ThrowIfCancellationRequested();
         if (scope.ServiceProvider.GetService<IdentityDbContext>() is { } database)

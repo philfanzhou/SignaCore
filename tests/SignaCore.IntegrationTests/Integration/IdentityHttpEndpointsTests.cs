@@ -1,3 +1,4 @@
+using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -215,9 +216,9 @@ public class IdentityHttpEndpointsTests : IClassFixture<IdentityServerFixture>
         using var scope = _fixture.Services.CreateScope();
         var keys = scope.ServiceProvider.GetRequiredService<IKeyManager>();
         await keys.EnsureSigningKeyAsync(TestContext.Current.CancellationToken);
-        var token = scope.ServiceProvider.GetRequiredService<SignaCore.Domain.Services.ITokenService>().Generate(
+        var token = IdentityServerFixture.SignIncompleteToken(scope.ServiceProvider,
             [new("sub", (await _fixture.GetAdminAccountIdAsync()).ToString()),
-             new("client_id", "first-app")], keys.GetCurrentKey(), 1, "another-app");
+             new("client_id", "first-app")], keys.GetCurrentKey(), "another-app");
         using var http = _fixture.CreateHttpClient();
         http.DefaultRequestHeaders.Authorization = new("Bearer", token);
         using var reply = await http.GetAsync("/api/profile/me", TestContext.Current.CancellationToken);
@@ -1328,6 +1329,20 @@ public class IdentityServerFixture : IAsyncLifetime
     }
 
     public IServiceProvider Services => _factory!.Services;
+
+    // Negative endpoint tests need a valid signature on a deliberately incomplete payload.
+    internal static string SignIncompleteToken(IServiceProvider services,
+        List<System.Security.Claims.Claim> claims, RsaSecurityKey key, string? audience = null)
+    {
+        var options = services.GetRequiredService<JwtOptions>();
+        var now = DateTime.UtcNow;
+        var header = new JwtHeader(new SigningCredentials(key, SecurityAlgorithms.RsaSha256))
+        {
+            [JwtHeaderParameterNames.Typ] = SignaCore.Domain.Services.JwtTokenService.AccessTokenType
+        };
+        var payload = new JwtPayload(options.Issuer, audience ?? options.Audience, claims, now, now.AddMinutes(5));
+        return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(header, payload));
+    }
 
     public async Task SeedGatewayAppAsync(
         string appId,

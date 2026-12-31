@@ -20,8 +20,7 @@ namespace SignaCore.Tests.Integration;
 /// The SQLite HTTP contract of the interactive <c>refresh_token</c> branch (#98): the exact
 /// <c>PS-15</c> success response of one committed rotation and of a chained rotation, the
 /// <c>EV-31</c> reuse disposal with its one id-only audit, the single-instance <c>EV-30</c>
-/// concurrency outcome, the <c>EV-32</c> family-revoking rejections, the legacy boundary
-/// (<c>EV-33</c> — a legacy presentation keeps its own wire answers), the
+/// concurrency outcome, the <c>EV-32</c> family-revoking rejections, the
 /// <c>IN-20</c>/<c>IN-26</c>/<c>IN-27</c> input contract, the <c>AC-12</c> Discovery activation,
 /// and the <c>DF-09</c> canary scan of the audit surface. Tokens, codes, and sessions are
 /// obtained through the real endpoints and stores, never raw SQL.
@@ -191,31 +190,13 @@ public sealed class OAuthInteractiveRefreshRotationTests : IClassFixture<Identit
     }
 
     [Fact]
-    public async Task PublicRefresh_MissingLegacyAndOtherClientNeverReachLegacyGrant()
+    public async Task PublicRefresh_RejectsMissingAndOtherClientTokens()
     {
         var seeded = await SeedPublicFamilyAsync();
-        var legacyToken = RefreshTokenFamilyStore.GenerateRefreshToken();
-        var legacyId = Guid.NewGuid();
-        using (var scope = _fixture.Services.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
-            db.RefreshTokens.Add(new RefreshTokenEntity
-            {
-                Id = legacyId,
-                FamilyId = legacyId,
-                AccountId = seeded.AccountId,
-                AppId = AppId,
-                TokenValue = RefreshTokenDigest.Compute(legacyToken),
-                CreatedAt = DateTimeOffset.UtcNow,
-                ExpiresAt = DateTimeOffset.UtcNow.AddDays(1)
-            });
-            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
-        }
         using var http = _fixture.CreateHttpClient();
         foreach (var (refresh, clientId) in new[]
                  {
                      ("missing-public-token", AppId),
-                     (legacyToken, AppId),
                      (seeded.RefreshToken, OtherAppId)
                  })
         {
@@ -229,9 +210,6 @@ public sealed class OAuthInteractiveRefreshRotationTests : IClassFixture<Identit
         }
 
         Assert.Single(await GetFamilyAsync(seeded.RootId));
-        var legacy = await QueryAsync(db => db.RefreshTokens.AsNoTracking()
-            .SingleAsync(row => row.Id == legacyId, TestContext.Current.CancellationToken));
-        Assert.False(legacy.IsRevoked);
 
         using (var scope = _fixture.Services.CreateScope())
         {
@@ -535,7 +513,7 @@ public sealed class OAuthInteractiveRefreshRotationTests : IClassFixture<Identit
         Assert.DoesNotContain((await GetFamilyAsync(seeded.RootId)), row => row.IsRevoked);
     }
 
-    // ---- Acceptance 5: the legacy boundary (EV-33) ----
+    // ---- Acceptance 5: client isolation ----
 
     [Fact]
     public async Task Rotate_ForAnotherClientsFamily_RejectsWithoutSideEffects()

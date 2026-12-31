@@ -173,7 +173,7 @@ public sealed partial class OAuthLoginController : ControllerBase
 
     private readonly IAuthorizationRequestStore _continuations;
     private readonly ILoginAntiforgeryService _antiforgery;
-    private readonly ValidatorFactory _validatorFactory;
+    private readonly IIdentityValidator _passwordValidator;
     private readonly IOidcAuthorizationRequestValidator _revalidator;
     private readonly OidcLoginFailureRecorder _failureRecorder;
     private readonly OidcLoginCompletion _loginCompletion;
@@ -190,7 +190,7 @@ public sealed partial class OAuthLoginController : ControllerBase
     public OAuthLoginController(
         IAuthorizationRequestStore continuations,
         ILoginAntiforgeryService antiforgery,
-        ValidatorFactory validatorFactory,
+        IIdentityValidator passwordValidator,
         IOidcAuthorizationRequestValidator revalidator,
         OidcLoginFailureRecorder failureRecorder,
         OidcLoginCompletion loginCompletion,
@@ -206,7 +206,7 @@ public sealed partial class OAuthLoginController : ControllerBase
     {
         _continuations = continuations;
         _antiforgery = antiforgery;
-        _validatorFactory = validatorFactory;
+        _passwordValidator = passwordValidator;
         _revalidator = revalidator;
         _failureRecorder = failureRecorder;
         _loginCompletion = loginCompletion;
@@ -477,8 +477,7 @@ public sealed partial class OAuthLoginController : ControllerBase
         // ⑧ The shared Password validator: one credential chain, one lockout standard, no second
         // password path. The raw username is submitted exactly as the token grants submit it; the
         // repositories own the normalized ordinal lookup.
-        var validator = _validatorFactory.GetValidator(IdentityConstants.GrantTypePassword);
-        var result = await validator.ValidateAsync(new ValidationRequest
+        var result = await _passwordValidator.ValidateAsync(new ValidationRequest
         {
             Username = username,
             Password = password,

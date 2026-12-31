@@ -462,10 +462,9 @@ public sealed class AdminStatePropagationConcurrencyDatabaseContractTests
             clientIp: null,
             correlationId: null,
             TestContext.Current.CancellationToken);
-        Assert.True(dispatch.Handled);
-        return dispatch.Outcome!.IsSuccess
+        return dispatch.IsSuccess
             ? new ContenderSuccess()
-            : new ContenderFailure(dispatch.Outcome.ErrorCode!);
+            : new ContenderFailure(dispatch.ErrorCode!);
     }
 
     private static async Task<object> RedeemAsync(
@@ -582,7 +581,6 @@ public sealed class AdminStatePropagationConcurrencyDatabaseContractTests
             new IdentitySessionRepository(context),
             new RefreshTokenFamilyStore(
                 refreshTokens, unitOfWork, NullLogger<RefreshTokenFamilyStore>.Instance),
-            refreshTokens,
             context,
             unitOfWork,
             new EfCoreManagementAuditWriter<IdentityDbContext>(context),

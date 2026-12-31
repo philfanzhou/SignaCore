@@ -2121,7 +2121,7 @@ public sealed class ServerDatabaseContractTests
                 var tokensBefore = await DumpPostgreSqlAsync(context, FamilyLegacyTokenDumpSql);
                 var codesBefore = await DumpPostgreSqlAsync(context, FamilyCodeDumpSql);
 
-                await migrator.MigrateAsync(cancellationToken: cancellationToken);
+                await migrator.MigrateAsync("EmbeddedAuthorization", cancellationToken);
 
                 Assert.Equal(tokensBefore, await DumpPostgreSqlAsync(context, FamilyLegacyTokenDumpSql));
                 Assert.Equal(codesBefore, await DumpPostgreSqlAsync(context, FamilyCodeDumpSql));
@@ -2142,27 +2142,6 @@ public sealed class ServerDatabaseContractTests
                     Assert.Equal("NULL", fields[6]);
                 }
 
-                // The live legacy token still rotates; the replacement is a fresh singleton root.
-                var repository = new RefreshTokenRepository(context);
-                var replacementId = Guid.NewGuid();
-                Assert.True(await repository.TryRotateAsync(
-                    livePlaintext,
-                    new RefreshTokenEntity
-                    {
-                        Id = replacementId,
-                        AccountId = accountId,
-                        TokenValue = RefreshTokenDigest.Compute("family-upgrade-rotated"),
-                        CreatedAt = DateTimeOffset.UtcNow,
-                        ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
-                        AppId = appId
-                    },
-                    cancellationToken));
-                await context.SaveChangesAsync(cancellationToken);
-                var replacement = await context.RefreshTokens.AsNoTracking()
-                    .SingleAsync(row => row.Id == replacementId, cancellationToken);
-                Assert.Equal(replacementId, replacement.FamilyId);
-                Assert.Null(replacement.ParentId);
-                Assert.Null(replacement.IdentitySessionId);
             }
 
             // ---- Exact fresh family shape ----
@@ -2325,7 +2304,9 @@ public sealed class ServerDatabaseContractTests
                 // Restrictive deletes: the root of a child, the session of an interactive row,
                 // and a root a code links all refuse; a legacy singleton deletes fine.
                 var linkedRootId = Guid.NewGuid();
-                await InsertLegacyRootPostgreSqlAsync(context, linkedRootId, accountId, appId, now);
+                await RefreshTokenFamilyTestSupport.InsertInteractiveMemberPostgreSqlAsync(
+                    context, linkedRootId, accountId, appId, linkedRootId, null, sessionId,
+                    canonicalScope, authTime, now, now.AddHours(1));
                 context.AuthorizationCodes.Add(new AuthorizationCodeEntity
                 {
                     Id = Guid.NewGuid(),
@@ -2359,54 +2340,26 @@ public sealed class ServerDatabaseContractTests
                 Assert.False(await context.RefreshTokens.AsNoTracking()
                     .AnyAsync(row => row.Id == deletableId, cancellationToken));
 
-                // Legacy cleanup beside a revoked-and-expired interactive family: only the
-                // legacy rows go, the family stays for #98's child-first cleanup.
-                var interactiveRootId2 = Guid.NewGuid();
-                await RefreshTokenFamilyTestSupport.InsertInteractiveMemberPostgreSqlAsync(
-                    context, interactiveRootId2, accountId, appId, interactiveRootId2,
-                    parentId: null, sessionId, canonicalScope, authTime,
-                    now.AddHours(-2), now.AddHours(-1), isRevoked: true, consumedAt: now.AddHours(-1));
-                var expiredLegacyId = Guid.NewGuid();
-                var revokedLegacyId = Guid.NewGuid();
-                await InsertLegacyRootPostgreSqlAsync(
-                    context, expiredLegacyId, accountId, appId, now, expiresAt: now.AddHours(-1));
-                await InsertLegacyRootPostgreSqlAsync(
-                    context, revokedLegacyId, accountId, appId, now, isRevoked: true);
-                var deleted = await new RefreshTokenRepository(context)
-                    .RemoveExpiredAndRevokedAsync(cancellationToken);
-                // The upgraded expired, revoked, and rotated-source legacy rows plus the two
-                // fresh ones; every interactive member and every live legacy row stays.
-                Assert.Equal(5, deleted);
-                Assert.True(await context.RefreshTokens.AsNoTracking()
-                    .AnyAsync(row => row.Id == interactiveRootId2, cancellationToken));
-                Assert.True(await context.RefreshTokens.AsNoTracking()
-                    .AnyAsync(row => row.Id == rootId, cancellationToken));
-                Assert.False(await context.RefreshTokens.AsNoTracking()
-                    .AnyAsync(row => row.Id == expiredLegacyId, cancellationToken));
-                Assert.False(await context.RefreshTokens.AsNoTracking()
-                    .AnyAsync(row => row.Id == revokedLegacyId, cancellationToken));
 
-                // Legacy rotation of an interactive member's digest refuses without any write.
-                var interactivePlaintext = "family-contract-token-" + rootId.ToString("N");
-                Assert.False(await new RefreshTokenRepository(context).TryRotateAsync(
-                    interactivePlaintext,
-                    new RefreshTokenEntity
-                    {
-                        Id = Guid.NewGuid(),
-                        AccountId = accountId,
-                        TokenValue = RefreshTokenDigest.Compute("family-rotation-replacement"),
-                        CreatedAt = now,
-                        ExpiresAt = now.AddHours(1),
-                        AppId = appId
-                    },
-                    cancellationToken));
-                await context.SaveChangesAsync(cancellationToken);
-                var rootRow = await context.RefreshTokens.AsNoTracking()
-                    .SingleAsync(row => row.Id == rootId, cancellationToken);
-                Assert.False(rootRow.IsRevoked);
-                Assert.Equal(
-                    now.UtcTicks / 10,
-                    rootRow.ConsumedAt!.Value.UtcTicks / 10);
+                // The cutoff refuses the live direct grant and preserves every family and code link.
+                await Assert.ThrowsAsync<Npgsql.PostgresException>(() => migrator.MigrateAsync(null, cancellationToken));
+                await context.Database.ExecuteSqlRawAsync(
+                    "UPDATE refresh_tokens SET is_revoked = TRUE WHERE identity_session_id IS NULL", cancellationToken);
+                await migrator.MigrateAsync(null, cancellationToken);
+                var finalShape = await GetPostgreSqlColumnDetailsAsync(context, "refresh_tokens");
+                foreach (var key in new[] { "identity_session_id", "scope", "auth_time" })
+                    Assert.Equal("NO", finalShape[key].IsNullable);
+                foreach (var key in new[] { "source_app_id", "ldap_credential_id", "sms_user_login_id", "wechat_user_login_id" })
+                    Assert.False(finalShape.ContainsKey(key));
+                Assert.Empty(await GetPostgreSqlColumnsAsync(context, "browser_session_tickets"));
+                Assert.Empty(await GetPostgreSqlColumnsAsync(context, "browser_session_trusts"));
+                Assert.DoesNotContain("browser_source_id", await GetPostgreSqlColumnsAsync(context, "identity_sessions"));
+                var families = await context.RefreshTokens.AsNoTracking().ToListAsync(cancellationToken);
+                Assert.Equal(3, families.Count);
+                Assert.All(families, member => Assert.False(member.IsRevoked));
+                Assert.Equal(rootId, families.Single(member => member.Id == childId).ParentId);
+                Assert.NotNull(families.Single(member => member.Id == rootId).ConsumedAt);
+                Assert.True(await context.AuthorizationCodes.AnyAsync(c => c.RefreshFamilyId == linkedRootId, cancellationToken));
 
                 // The down gate and the round trip now live behind the retirement boundary: a
                 // downgrade walk from the current version is refused by RetireSystemSettings —
@@ -2556,7 +2509,7 @@ public sealed class ServerDatabaseContractTests
                         gateLegacyBefore,
                         await DumpPostgreSqlAsync(gateContext, FamilyLegacyTokenDumpSql));
 
-                    await gateMigrator.MigrateAsync(cancellationToken: cancellationToken);
+                    await gateMigrator.MigrateAsync("EmbeddedAuthorization", cancellationToken);
                     Assert.Equal(
                         gateLegacyBefore,
                         await DumpPostgreSqlAsync(gateContext, FamilyLegacyTokenDumpSql));
@@ -2652,18 +2605,12 @@ public sealed class ServerDatabaseContractTests
         DateTimeOffset? expiresAt = null,
         bool isRevoked = false)
     {
-        context.RefreshTokens.Add(new RefreshTokenEntity
-        {
-            Id = tokenId,
-            FamilyId = tokenId,
-            AccountId = accountId,
-            TokenValue = RefreshTokenFamilyTestSupport.DigestFor(tokenId),
-            CreatedAt = now,
-            ExpiresAt = expiresAt ?? now.AddHours(1),
-            IsRevoked = isRevoked,
-            AppId = appId
-        });
-        return context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        return context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO refresh_tokens
+                (id, family_id, account_id, token_value, created_at, expires_at, is_revoked, app_id)
+            VALUES ({tokenId}, {tokenId}, {accountId}, {RefreshTokenFamilyTestSupport.DigestFor(tokenId)},
+                {now}, {expiresAt ?? now.AddHours(1)}, {isRevoked}, {appId})
+            """, TestContext.Current.CancellationToken);
     }
 
     private static async Task AssertDeleteRejectedPostgreSqlAsync(
@@ -3705,7 +3652,6 @@ public sealed class ServerDatabaseContractTests
             34,
             56,
             TimeSpan.FromHours(8)).AddTicks(1234560).ToUniversalTime();
-        const string token = "CaseSensitiveRefreshToken";
         const string phone = "13800138000";
         const string otpCode = "123456";
 
@@ -3734,18 +3680,6 @@ public sealed class ServerDatabaseContractTests
                 Username = "Cafe\u0301",
                 PasswordHash = "hash",
                 CreatedAt = sourceInstant
-            });
-            var seededTokenId = Guid.NewGuid();
-            seedContext.RefreshTokens.Add(new RefreshTokenEntity
-            {
-                Id = seededTokenId,
-                // PS-07: a directly seeded legacy row is the singleton root of its own family.
-                FamilyId = seededTokenId,
-                AccountId = accountId,
-                TokenValue = RefreshTokenDigest.Compute(token),
-                CreatedAt = sourceInstant,
-                ExpiresAt = sourceInstant.AddHours(1),
-                AppId = "database-contract-app"
             });
             seedContext.Otps.Add(new OtpEntity
             {
@@ -3798,40 +3732,10 @@ public sealed class ServerDatabaseContractTests
             phone,
             otpCode);
 
-        var rotateResults = await Task.WhenAll(
-            TryRotateAsync(options, token, accountId),
-            TryRotateAsync(options, token, accountId));
-        Assert.Equal(1, rotateResults.Count(result => result));
-
-        await using (var assertionContext = new IdentityDbContext(options))
-        {
-            Assert.Single(await assertionContext.RefreshTokens
-                .Where(refreshToken => !refreshToken.IsRevoked)
-                .ToListAsync());
-        }
-
         var consumeResults = await Task.WhenAll(
             TryConsumeOtpAsync(options, appRegistrationId, phone, otpCode),
             TryConsumeOtpAsync(options, appRegistrationId, phone, otpCode));
         Assert.Equal(1, consumeResults.Count(result => result));
-    }
-
-    private static async Task<bool> TryRotateAsync(
-        DbContextOptions<IdentityDbContext> options,
-        string token,
-        Guid accountId)
-    {
-        await using var context = new IdentityDbContext(options);
-        var repository = new RefreshTokenRepository(context);
-        return await repository.TryRotateAsync(token, new RefreshTokenEntity
-        {
-            Id = Guid.NewGuid(),
-            AccountId = accountId,
-            TokenValue = Convert.ToBase64String(Guid.NewGuid().ToByteArray()),
-            CreatedAt = DateTimeOffset.UtcNow,
-            ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
-            AppId = "database-contract-app"
-        });
     }
 
     private static async Task VerifyInteractiveOidcFreshDatabaseContractAsync(

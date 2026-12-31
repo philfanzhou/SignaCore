@@ -173,7 +173,6 @@ public class SettingCandidateValidationTests
     [Theory]
     [InlineData(SystemSettingKeys.JwtTokenExpirationHours, "0", "setting.number_range")]
     [InlineData(SystemSettingKeys.JwtTokenExpirationHours, "not-a-number", ServiceSettingDefinitions.IntegerErrorCode)]
-    [InlineData(SystemSettingKeys.RefreshTokenExpirationDays, "0", "setting.number_range")]
     [InlineData(SystemSettingKeys.PasswordHasherWorkFactor, "4", "setting.number_range")]
     [InlineData(SystemSettingKeys.LdapEnabled, "yes", "setting.invalid_boolean")]
     [InlineData(SystemSettingKeys.LdapDirectories, "{not json", "setting.invalid_json")]

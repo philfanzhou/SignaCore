@@ -60,8 +60,7 @@ public abstract record InteractiveAccessTokenResult
 /// <summary>
 /// The standalone constructor of the interactive Authorization Code flow access token
 /// (<c>PS-13</c>, RFC 9068 profile): a pure, stateless, synchronous function over its validated
-/// inputs with no I/O and no persisted token row (<c>PS-09</c>). The existing
-/// <see cref="JwtTokenService"/> of the current grants stays byte-for-byte untouched; this factory
+/// inputs with no I/O and no persisted token row (<c>PS-09</c>). This factory
 /// is the only place the interactive header, the claim set, and the reserved-claim policy exist.
 /// </summary>
 public interface IInteractiveAccessTokenFactory

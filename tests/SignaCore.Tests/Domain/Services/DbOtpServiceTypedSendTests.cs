@@ -8,12 +8,6 @@ using Xunit;
 
 namespace SignaCore.Tests.Domain.Services;
 
-/// <summary>
-/// The typed browser send path of <see cref="DbOtpService"/> (#444): every closed
-/// <see cref="OtpSendOutcome"/> is decided at the same point, with the same writes and provider
-/// contact, as the legacy <see cref="DbOtpService.GenerateAndSendAsync"/> path — which keeps its
-/// exact exceptions and messages for <c>POST /api/auth/sms-code</c>.
-/// </summary>
 public sealed class DbOtpServiceTypedSendTests
 {
     private const string Phone = "+8613800138000";
@@ -101,34 +95,22 @@ public sealed class DbOtpServiceTypedSendTests
         });
 
         var outcome = await _service.TrySendAsync(_appId, Phone, "test", TestContext.Current.CancellationToken);
-        var legacy = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _service.GenerateAndSendAsync(_appId, Phone, "test", TestContext.Current.CancellationToken));
 
         Assert.Equal(expected, outcome);
-        Assert.Equal(expected switch
-        {
-            OtpSendOutcome.Locked => "Too many verification attempts. Please try again later.",
-            OtpSendOutcome.ResendInterval => "Verification code requested too frequently.",
-            OtpSendOutcome.HourlyWindow => "Hourly verification-code limit exceeded.",
-            _ => "Daily verification-code limit exceeded."
-        }, legacy.Message);
         _unitOfWork.Verify(value => value.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
         VerifyProviderCalls(Times.Never());
     }
 
     [Theory]
-    [InlineData("missing-profile", "The application's SMS provider profile is not configured.")]
-    [InlineData("unregistered-provider", "The configured SMS provider is unavailable.")]
-    public async Task AnUnusableProfile_IsProfileMissing_BeforeAnyWrite(string profileKey, string legacyMessage)
+    [InlineData("missing-profile")]
+    [InlineData("unregistered-provider")]
+    public async Task AnUnusableProfile_IsProfileMissing_BeforeAnyWrite(string profileKey)
     {
         GivenExisting(null);
 
         var outcome = await _service.TrySendAsync(_appId, Phone, profileKey, TestContext.Current.CancellationToken);
-        var legacy = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _service.GenerateAndSendAsync(_appId, Phone, profileKey, TestContext.Current.CancellationToken));
 
         Assert.Equal(OtpSendOutcome.ProfileMissing, outcome);
-        Assert.Equal(legacyMessage, legacy.Message);
         _repository.Verify(value => value.AddAsync(It.IsAny<OtpEntity>(), It.IsAny<CancellationToken>()), Times.Never);
         _unitOfWork.Verify(value => value.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
         VerifyProviderCalls(Times.Never());
@@ -142,11 +124,8 @@ public sealed class DbOtpServiceTypedSendTests
             .ThrowsAsync(new DbUpdateException());
 
         var outcome = await _service.TrySendAsync(_appId, Phone, "test", TestContext.Current.CancellationToken);
-        var legacy = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _service.GenerateAndSendAsync(_appId, Phone, "test", TestContext.Current.CancellationToken));
 
         Assert.Equal(OtpSendOutcome.ResendInterval, outcome);
-        Assert.Equal("A verification code is already being sent. Please try again later.", legacy.Message);
         VerifyProviderCalls(Times.Never());
     }
 
@@ -180,27 +159,6 @@ public sealed class DbOtpServiceTypedSendTests
         Assert.Equal(OtpSendOutcome.ProviderFailed, outcome);
         Assert.Equal(OtpStatus.PendingDelivery, _stored!.Status);
         _unitOfWork.Verify(value => value.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task TheLegacyPath_RethrowsTheProvidersOwnException_Unchanged(bool invalidOperation)
-    {
-        // POST /api/auth/sms-code answers an InvalidOperationException with its message and any
-        // other exception with its generic failure: the provider's exception must reach it as is.
-        GivenExisting(null);
-        Exception failure = invalidOperation
-            ? new InvalidOperationException("provider-message")
-            : new HttpRequestException("provider-transport");
-        _sender.Setup(value => value.SendAsync(
-                It.IsAny<SmsProviderProfile>(), It.IsAny<SmsVerificationMessage>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(failure);
-
-        var thrown = await Assert.ThrowsAnyAsync<Exception>(() =>
-            _service.GenerateAndSendAsync(_appId, Phone, "test", TestContext.Current.CancellationToken));
-
-        Assert.Same(failure, thrown);
     }
 
     [Fact]

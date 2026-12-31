@@ -21,7 +21,7 @@ namespace SignaCore.Host.Management;
 /// </remarks>
 internal sealed class IdentityProvider(
     CredentialAccessor credentials,
-    ValidatorFactory validatorFactory,
+    IIdentityValidator validator,
     AdminIdentityOptions adminIdentity,
     AdminLoginStateRecorder loginStateRecorder,
     IHttpContextAccessor httpContextAccessor,
@@ -37,7 +37,6 @@ internal sealed class IdentityProvider(
 
         var username = credentials.Username;
 
-        var validator = validatorFactory.GetValidator(IdentityConstants.GrantTypePassword);
         var result = await validator.ValidateAsync(new ValidationRequest
         {
             Username = username,
