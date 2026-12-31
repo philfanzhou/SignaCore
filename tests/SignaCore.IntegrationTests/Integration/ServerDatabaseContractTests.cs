@@ -221,7 +221,7 @@ public sealed class ServerDatabaseContractTests
             var accountId = Guid.NewGuid();
             var appId = Guid.NewGuid();
             var tokenId = Guid.NewGuid();
-            var createdAt = DateTimeOffset.UtcNow;
+            var createdAt = DateTimeOffset.UtcNow.AddHours(-2);
             var expiresAt = createdAt.AddHours(1);
             var tokenDigest = RefreshTokenDigest.Compute("continuation-upgrade-token");
             var legacyRequestId = Guid.NewGuid();
@@ -475,7 +475,7 @@ public sealed class ServerDatabaseContractTests
             var credentialId = Guid.NewGuid();
             var appId = Guid.NewGuid();
             var tokenId = Guid.NewGuid();
-            var createdAt = DateTimeOffset.UtcNow;
+            var createdAt = DateTimeOffset.UtcNow.AddHours(-2);
             var expiresAt = createdAt.AddHours(1);
             var tokenDigest = RefreshTokenDigest.Compute("session-upgrade-token");
             var handle = "session-upgrade-handle-0123456789abcdefghijk";
@@ -600,7 +600,6 @@ public sealed class ServerDatabaseContractTests
                         ["account_id"] = ("NO", null),
                         ["password_credential_id"] = ("YES", null),
                         ["sms_user_login_id"] = ("YES", null),
-                        ["browser_source_id"] = ("YES", null),
                         ["auth_method"] = ("NO", 50),
                         ["auth_time"] = ("NO", null),
                         ["last_seen_at"] = ("NO", null),
