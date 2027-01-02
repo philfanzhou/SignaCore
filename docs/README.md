@@ -1,6 +1,6 @@
 # SignaCore Documentation
 
-All maintained documentation is written in English.
+项目文档使用中文，详见[协作规范](../AGENTS.md)。
 
 | Area | Contents |
 | --- | --- |

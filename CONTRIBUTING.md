@@ -1,14 +1,13 @@
-# Contributing to SignaCore
+# SignaCore 贡献指南
 
-Thank you for improving SignaCore. Keep changes focused, preserve public contracts unless the change is explicitly breaking, and write contributor-facing text in English.
+请聚焦本次任务，除非明确要求破坏性变更，否则保持公开契约兼容。项目文档、Issue 和 PR 的标题与正文、评论、评审、讨论和提交说明均用中文。保留代码标识符、命令、协议字段、日志和引用原文。
 
-## Development workflow
+## 开发流程
 
-1. Create a branch from `main`.
-2. Restore and build the root solution.
-3. Add or update tests for behavior changes.
-4. Update documentation and configuration examples when behavior changes.
-5. Open a pull request describing the problem, the approach, compatibility impact, and verification performed.
+1. 从 `main` 创建分支。
+2. 还原并构建根目录的解决方案，测试后端和管理端。
+3. 行为变化时，新增或更新测试，同步文档和配置示例。
+4. 在 PR 中说明问题、解决方式、兼容性影响和实际验证结果。
 
 ```bash
 dotnet restore SignaCore.slnx
@@ -21,20 +20,16 @@ npm --prefix src/SignaCore.Admin run test:coverage
 npm --prefix src/SignaCore.Admin run build
 ```
 
-Docker is required for the complete database contract matrix and image smoke checks.
+完整的数据库契约测试和镜像冒烟检查需要 Docker。PR 标题使用 [Conventional Commits](https://www.conventionalcommits.org/) 格式，例如 `fix: 修复登录回调校验`。
 
-## Project boundaries
+## 项目边界
 
-Downstream systems integrate with SignaCore over HTTP using Discovery, JWKS, and the documented API
-and OAuth endpoints. For hosted login, use a standard OIDC client as shown in the
-[ASP.NET Core sample](samples/SignaCore.GenericOidc/README.md). Server-side assemblies (`SignaCore`
-host, `SignaCore.Domain`, `SignaCore.Database`, and the migration projects) are never published for
-downstream reference.
+下游系统通过 HTTP 使用 Discovery、JWKS 以及文档列出的 API 和 OAuth 端点。托管登录使用标准 OIDC 客户端，参考 [ASP.NET Core 示例](samples/SignaCore.GenericOidc/README.md)。服务端程序集（`SignaCore` 宿主、`SignaCore.Domain`、`SignaCore.Database` 和迁移项目）不对外发布供下游引用。
 
-## Database changes
+## 数据库变更
 
-Schema changes must include reviewed migrations for PostgreSQL and SQLite. Keep existing migration identifiers intact and verify each provider's contract tests.
+数据结构变更须同时提供经审阅的 PostgreSQL 和 SQLite 迁移。保留现有迁移标识，并验证每种数据库的契约测试。
 
-## Security
+## 安全
 
-Do not open public issues for vulnerabilities or include live secrets in tests, logs, screenshots, or pull requests. Follow [SECURITY.md](SECURITY.md) for private reporting.
+请按[安全政策](SECURITY.md)私下报告漏洞，禁止在公开 Issue 中披露。测试、日志、截图和 PR 中不得出现真实密钥。
