@@ -1,52 +1,50 @@
 ---
-name: Task
-about: One independently mergeable change.
+name: 任务
+about: 一个可独立合并的改动。
 title: ''
 labels: 'type: task'
 assignees: ''
 ---
 
-<!--
-Write the body and title in English. Suggested title format: [Module] concise action.
--->
+<!-- 标题和正文用中文。建议标题格式为「[模块] 简明动作」。 -->
 
-## Background and goal
+## 背景与目标
 
-Describe the symptom, trigger conditions, and impact. Include reproduction steps, failure output, and any affected grants/endpoints/providers or deployment modes.
+说明现象、触发条件和影响。尽量附上复现步骤、失败输出和受影响的授权方式、端点、身份提供方或部署模式。
 
-Related code/docs: `src/...`, `tests/...`, `docs/...`
+相关代码与文档见 `src/...`、`tests/...`、`docs/...`。
 
-## Behavior and rules that must be preserved
+## 必须保持的行为与契约
 
-- State exactly what must not change among HTTP routes, JSON/claims, JWT/JWKS, authentication and authorization, keys, database tables, migrations, configuration, or deployment.
-- If the fix must cover multiple paths, state the condition every path has to satisfy and where the unified fix should land.
+- 写清HTTP 路由、JSON、claims、JWT/JWKS、认证与授权、密钥、数据库表、迁移、配置或部署方式中必须保持不变的部分。
+- 涉及多条调用路径时，说明各路径必须满足的共同条件，以及能覆盖这些路径的共用修复位置。
 
-## Scope
+## 范围
 
-- What will change.
-- **Explicit exclusions**: especially limits such as "do not change existing token compatibility", "do not rename tables", "do not refactor X", "do not expose secrets".
+- 说明本次要改动的内容。
+- 列出明确排除的改动，例如保持令牌兼容、不改表名、不重构指定模块、不暴露密钥。
 
-## Explicitly not included and not guaranteed
+## 保证范围与调用方责任
 
-- Guaranteed:
-- Not guaranteed:
-- Caller responsibilities:
+- 保证的行为
+- 不保证的行为
+- 调用方责任
 
-## Acceptance criteria
+## 验收标准
 
-- Success results that can be verified item by item.
-- Applicable failure, cancellation, security, authentication, key, migration, and concurrency results; write "not applicable" with a reason when they do not apply.
-- When APIs, tokens, the database, or configuration are involved, state the compatibility and rollback outcomes.
+- 列出可逐条验证的成功结果。
+- 说明失败、取消、安全、认证、密钥、迁移和并发场景的预期结果。不适用时写明原因。
+- 涉及API、令牌、数据库或配置时，说明兼容性和回滚结果。
 
-## Documentation and compatibility impact
+## 文档与兼容性影响
 
-State whether API, JSON/claims, JWT, database/migrations, configuration, the admin console, containers, deployment, or English user-facing documentation are affected; write "None" when there is no impact.
+说明是否影响API、JSON、claims、JWT、数据库与迁移、配置、管理端、容器、部署或用户文档。没有影响时写“无”。
 
-## Dependencies
+## 依赖
 
-- GitHub native Blocked by: #NNN, or "None"
-- GitHub native Blocks: #NNN, or "None"
+- GitHub 原生 Blocked by 填 #NNN 或“无”
+- GitHub 原生 Blocks 填 #NNN 或“无”
 
-## Delivery constraints
+## 交付约束
 
-- When public behavior or usage changes, update the English README, docs, API documentation, and migration notes in step.
+- 公开行为或用法变化时，用中文同步更新 README、项目文档、API 文档和迁移说明。

@@ -1,57 +1,22 @@
-# SignaCore Collaboration Guidelines
+# SignaCore
 
-SignaCore is a .NET 10 identity and authentication service with a Vue 3 admin console. It handles authentication, RS256 JWTs, refresh tokens, JWKS, the management API, auditing, and PostgreSQL/SQLite persistence.
+[领域术语](CONTEXT.md) · [项目文档](docs/README.md) · [安全政策](SECURITY.md)
 
-## Maintenance
+## 工作原则
 
-- This file is the single entry point for the AI collaboration workflow, review policy, and project boundaries.
-- Codex reads this file directly; Claude Code v2.1.277+ also reads it directly, without a root `CLAUDE.md` import.
-- `CONTRIBUTING.md` is the engineering entry point for all contributors.
-- `docs/`, `CONTEXT.md`, the ADRs, and `SECURITY.md` are the sources of truth for their domains; before implementing, confirm whether they describe target behavior or current fact.
+- **先调查，再判断。** 提出业务结论或方案前，查阅相关文档、代码和测试，区分已确认的事实、推断和新增建议。
+- **尊重现有业务。** 优先复用已有能力，保留需求范围外的行为，避免凭假设增加场景和复杂度。
+- **自主作出工程决策。** 授权范围内能通过调查、验证和工程判断解决的问题自行处理。仅在有实质性业务取舍或缺少必要授权时请用户决策。
+- **对交付结果负责。** 按验收要求验证并[核对文档影响](CONTRIBUTING.md#文档影响与验证)。发现问题就定位、修复并复验，直到达标或遇到明确阻碍。如实说明遗留问题和未验证范围。
 
-## Documentation and communication language
+## 项目约定
 
-- Process and constraint documents, GitHub issue/PR bodies, and reviews use English throughout.
-- Progress updates, final reports, issue/PR bodies, and reviews use everyday English: state the object, action, and condition directly; do not paste internal process jargon or translate word for word. Keep the necessary technical terms and explain them when needed.
-- PR titles use the English conventional commit format (`feat:` / `fix:` / `docs:` / `test:` / `refactor:` / `chore:` etc.).
-- `README.md`, `docs/`, code comments, automation comments, API/exception messages, and user-facing text stay in English; this is the repository's existing public contract.
-- The only exception: the UI text rendered by the hosted login page (`/oauth2/login`) provides `zh-CN` and `en` according to `Accept-Language`, defaulting to `en`; see ADR 0006. Its API, logging, audit, and exception text still uses English.
-- Code identifiers, configuration keys, JWT claims, HTTP routes, commands, and commit messages stay as-is/English.
+项目文档、Issue 和 PR 的标题与正文、评论、评审、讨论和提交说明均用中文。保留代码标识符、命令、协议字段、日志和引用原文。
 
-## Project boundaries and architecture
+- 保持通用身份服务定位，领域层独立于 ASP.NET Core 传输类型。调用方通过 HTTP 和[标准 OIDC 客户端](docs/adr/0010-standards-conformant-oidc-and-generic-client-integration.md)集成，不得引用服务端程序集。
+- 业务配置放在[共享设置](docs/development/SharedSettings.md)，本地仅保留启动配置。变更依赖、接口、数据结构、配置或部署前说明兼容性、迁移和回滚影响。
+- 日志和测试输出须对密钥和个人数据脱敏。认证、授权、密钥轮换、令牌、JWKS 和安装流程变更须覆盖安全测试。
 
-- The host composes `SignaCore.Domain`, `SignaCore.Database`, and the provider-specific migration projects; Domain must not depend on ASP.NET Core transport types.
-- Downstream systems integrate over HTTP using Discovery, JWKS, and the documented API and OAuth endpoints. Hosted-login consumers use standard OIDC clients (see `docs/adr/0010-standards-conformant-oidc-and-generic-client-integration.md`). Server-side assemblies such as Host, Domain, and Database must not be referenced by downstream systems.
-- Keep the `SignaCore` root namespace and the project/assembly names consistent; public routes, JSON fields, claims, and existing database table names are stable by default; breaking changes require an explicit migration and a compatibility plan.
-- Global business configuration lives in the shared `service_settings` single aggregate (see `docs/development/SharedSettings.md`) and is maintained through the admin pages after first-time installation and authentication; apart from the provider/version/connection string needed to open the database and the external root key, do not push new business configuration into `appsettings.json`.
-- PostgreSQL migrations live in `src/SignaCore.Database`, SQLite migrations in `src/SignaCore.Database.Migrations.Sqlite`; any schema change must consider both migration histories.
-- Optional Consul discovery, OpenTelemetry, Prometheus, Serilog/Loki, and container startup behavior are operational contracts; when changing them, update the documentation and smoke tests in step.
+## 验证
 
-## Security constraints
-
-- Never commit or log credentials, application secrets, OTPs, refresh tokens, authorization headers, private signing keys, master keys, connection strings, or personal data.
-- Do not expose or send back administrator credentials, signing private keys, root keys, or tokens; logs and test output must be redacted.
-- Do not write business models, brand names, integration details, or validator configuration for a specific consumer; examples use neutral role names such as `OrderService`.
-- Use UTC times and propagate cancellation tokens; behavior changes to authentication, authorization, key rotation, refresh tokens, JWKS, and the first-time installation flow require accompanying security/contract tests.
-
-## Change and verification
-
-Run the minimum sufficient verification for the change's risk:
-
-```bash
-dotnet restore SignaCore.slnx
-dotnet build SignaCore.slnx --configuration Release --no-restore
-dotnet test tests/SignaCore.Tests/SignaCore.Tests.csproj --configuration Release --no-build --no-restore
-dotnet test tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj --configuration Release --no-build --no-restore
-
-npm --prefix src/SignaCore.Admin ci
-npm --prefix src/SignaCore.Admin run test:coverage
-npm --prefix src/SignaCore.Admin run build
-```
-
-When PostgreSQL/SQLite schema, authentication, the HTTP contract, configuration, images, or startup scripts are involved, run the corresponding migration, integration, and container smoke tests, and explicitly wait for CI verification when they cannot run locally.
-
-## Security and change discipline
-
-- Before adding dependencies or changing public APIs, the database, configuration, or deployment, first explain the compatibility, migration, and rollback impact.
-- Before committing, check English documentation links, template formatting, secrets, migration symmetry, and repository state.
+按[贡献指南](CONTRIBUTING.md)构建和测试。结构变更须同时提供 PostgreSQL 和 SQLite 迁移及契约测试。适用的集成和容器检查如无法在本地执行，须核对 CI 结果。

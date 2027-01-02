@@ -1,36 +1,33 @@
-> Always write the body in English. Use the English conventional commit format for the title (`feat:` / `fix:` / `docs:` ...).
+> 标题和正文用中文。标题保留 Conventional Commits 类型前缀，例如 `fix: 修复输入校验`。
 
-## Overview
+## 概述
 
-Explain the problem being solved and what this change does.
+说明要解决的问题和本次改动。
 
 Closes #
 
-## Scope
+## 范围
 
-Quote the "Scope" section of the linked issue and account for every item:
+引用关联 Issue 的“范围”，逐项说明已完成的工作。
 
-- **In scope, completed:**
+## 行为保证与兼容性
 
-## Behavior guarantees and compatibility
+说明保证和不保证的行为是否与 Issue 一致。不适用时写“无”。逐项说明以下影响，没有影响的项目写“无”。
 
-- **What is and is not guaranteed:** whether it matches the issue; write "None" if not applicable.
-- **HTTP API, JSON, claims, JWT/JWKS, and authentication:**
-- **PostgreSQL/SQLite schema, migrations, and data:**
-- **Configuration, admin console, containers, and deployment:**
-- **English user-facing documentation:**
+- HTTP API、JSON、claims、JWT/JWKS 与认证
+- PostgreSQL 和 SQLite 的结构、迁移和数据
+- 配置、管理端、容器和部署
+- 用户文档
 
-Write "None" for items with no impact.
+## 验证
 
-## Verification
+列出实际执行的命令、结果和跳过原因。
 
-List the commands actually run, their results, and any skips with reasons:
-
-- [ ] .NET Release build passes
-- [ ] Unit tests pass
-- [ ] Applicable HTTP/auth/database integration tests pass
-- [ ] Applicable PostgreSQL and SQLite migration/contract checks pass
-- [ ] Admin console tests and production build pass
-- [ ] When containers or deployment are involved, image and smoke tests pass
-- [ ] When behavior, configuration, or usage changes, English documentation is updated in step
-- [ ] No secrets, connection strings, credentials, tokens, or private data included
+- [ ] .NET Release 构建通过
+- [ ] 单元测试通过
+- [ ] 适用的 HTTP、认证授权和数据库集成测试通过
+- [ ] 适用的 PostgreSQL 和 SQLite 迁移与契约检查通过
+- [ ] 管理端测试和生产构建通过
+- [ ] 涉及容器或部署时，镜像和冒烟测试通过
+- [ ] 行为、配置或用法变化时，已同步更新中文文档
+- [ ] 未包含密钥、连接字符串、凭据、令牌或私有数据
