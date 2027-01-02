@@ -74,14 +74,8 @@ writer into `service_audit_logs`; the caller owns the save or explicit transacti
 operation-specific transaction boundaries. Use those contracts and the implementation/test sources
 below rather than assuming audit persistence is best-effort:
 
-- [TokenIssuance](../../src/SignaCore.Host/Services/TokenIssuance.cs) commits staged
-  login state and login history together, using an explicit transaction for conditional refresh
-  rotation, OTP verification changes, and failed-attempt updates.
-  [AuditTransactionTests](../../tests/SignaCore.Tests/Host/Controllers/AuditTransactionTests.cs)
-  verifies successful shared commits and rollback on audit failure, including
-  `SmsSuccess_WhenLoginHistoryInsertFails_RollsBackConsumptionAndLoginState`,
-  `SmsFailure_WhenLoginHistoryInsertFails_RollsBackAttemptAndLockout`, and the Password/LDAP
-  login-history failure cases.
+- [管理员登录状态记录器](../../src/SignaCore.Host/Services/AdminLoginStateRecorder.cs)统一保存登录状态和登录历史，需要累计失败次数时使用可重试事务。[审计事务测试](../../tests/SignaCore.Tests/Host/Controllers/AuditTransactionTests.cs)中的 `AdminPasswordFailure_WhenLoginHistoryInsertFails_RollsBackAttemptIncrease` 验证写入历史失败时回滚计数。
+- 浏览器 OIDC 的[登录成功](../../src/SignaCore.Host/Services/OidcLoginCompletion.cs)与[登录失败](../../src/SignaCore.Host/Services/OidcLoginFailureRecorder.cs)各自提交状态与登录历史。短信登录分别由[成功处理](../../src/SignaCore.Host/Services/OidcSmsLoginCompletion.cs)和[失败处理](../../src/SignaCore.Host/Services/OidcSmsLoginFailureRecorder.cs)协调验证码状态与审计写入。
 - [SmsAdmissionService](../../src/SignaCore.Domain/Services/Sms/SmsAdmissionService.cs),
   [LdapAccountService](../../src/SignaCore.Domain/Services/Ldap/LdapAccountService.cs), and
   [WechatAdmissionService](../../src/SignaCore.Domain/Services/WeChat/WechatAdmissionService.cs)
