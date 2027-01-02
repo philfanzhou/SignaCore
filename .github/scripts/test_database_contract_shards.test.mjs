@@ -18,7 +18,20 @@ test('selection follows method names and ignores theory arguments', () => {
     'ServiceMantleInstallationAdoptionTests',
     'ServiceMantleMigrationGateTests',
     'ManagementKeyRingPostgreSqlContractTests',
+    'StartupPostgreSqlTargetPreparationTests',
+    'MigrationRecoveryAcceptanceTests',
+    'SystemSettingsRetirementTests',
   ]);
+  for (const name of [
+    'SignaCore.IntegrationTests.Integration.StartupPostgreSqlTargetPreparationTests.'
+      + 'MissingDatabase_IsCreatedThroughSharedPreparationAndStartupReachesSetup',
+    'SignaCore.Tests.Integration.Integration.MigrationRecoveryAcceptanceTests.'
+      + 'VersionTooNew_FailsEveryStartWithTheFixedCode_AndNeverLoops',
+    'SignaCore.Tests.Integration.SystemSettingsRetirementTests.'
+      + 'PostgreSql_FreshDatabase_AppliesTheGuardedDropInsideTheInitialChain',
+  ]) {
+    assert.equal(isSelectedTest(name), true, name);
+  }
   assert.equal(isSelectedTest(
     'SignaCore.Tests.Integration.AlphaDatabaseContractTests.One'), true);
   assert.equal(isSelectedTest(

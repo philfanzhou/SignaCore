@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 
 NS = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
 REPORT = "signacore-database-contracts.trx"
+PROVENANCE = "provenance.json"
 CLASSES = (
     "SignaCore.Tests.Integration.OidcAttackRateLimitDatabaseContractTests",
     "SignaCore.Tests.Integration.OidcSensitiveCanaryMatrixDatabaseContractTests",
@@ -69,7 +70,46 @@ def read_report(path: Path) -> dict[str, list[tuple[str, str]]]:
     return classes
 
 
-def verify(directory: Path, shards: int = 1) -> int:
+def verify_provenance(
+    directory: Path,
+    *,
+    shard: int,
+    shards: int,
+    expected_commit: str | None,
+    expected_run_id: str | None,
+) -> None:
+    try:
+        data = json.loads((directory / PROVENANCE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise InvalidReport
+    if not isinstance(data, dict) or data.get("schema") != 1:
+        raise InvalidReport
+    if (data.get("kind") != "database-contract"
+            or data.get("shard") != shard
+            or data.get("shards") != shards):
+        raise InvalidReport
+    commit = data.get("commit")
+    run_id = data.get("runId")
+    if commit is not None and (not isinstance(commit, str) or not commit):
+        raise InvalidReport
+    if run_id is not None and (not isinstance(run_id, str) or not run_id):
+        raise InvalidReport
+    if expected_commit is not None and commit != expected_commit:
+        raise InvalidReport
+    if expected_run_id is not None and run_id != expected_run_id:
+        raise InvalidReport
+
+
+def verify(
+    directory: Path,
+    shards: int = 1,
+    expected_commit: str | None = None,
+    expected_run_id: str | None = None,
+) -> int:
+    if (expected_commit is None) != (expected_run_id is None):
+        raise InvalidReport
+    if expected_commit is not None and (not expected_commit or not expected_run_id):
+        raise InvalidReport
     expected = json.loads(MANIFEST.read_text())
     if set(expected) != set(CLASSES) or any(
         not names or len(names) != len(set(names))
@@ -98,6 +138,16 @@ def verify(directory: Path, shards: int = 1) -> int:
                 or any(not path.is_file() for path in report_paths)):
             print(f"OIDC matrix: reports={len(paths)} expected={shards} status=invalid")
             return 1
+
+    if shards != 1:
+        for index, path in enumerate(report_paths, start=1):
+            verify_provenance(
+                path.parent,
+                shard=index,
+                shards=shards,
+                expected_commit=expected_commit,
+                expected_run_id=expected_run_id,
+            )
 
     report: dict[str, list[tuple[str, str]]] = {}
     seen: set[tuple[str, str]] = set()
@@ -133,9 +183,13 @@ def main() -> int:
     parser.add_argument("reports", type=Path)
     parser.add_argument("--shards", type=int, default=1,
                         help="Number of database-contract-shard-N report directories.")
+    parser.add_argument("--expected-commit",
+                        help="Require each shard provenance to match this commit.")
+    parser.add_argument("--expected-run-id",
+                        help="Require each shard provenance to match this workflow run.")
     args = parser.parse_args()
     try:
-        return verify(args.reports, args.shards)
+        return verify(args.reports, args.shards, args.expected_commit, args.expected_run_id)
     except Exception:
         # XML, paths, case names, exception text and test output may contain secrets.
         # Unexpected validator errors also fail closed without a traceback.

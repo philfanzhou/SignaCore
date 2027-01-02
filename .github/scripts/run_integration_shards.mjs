@@ -12,6 +12,9 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+import { assertInventoryMatches, readTrx } from './verify_integration_shards.mjs';
+import { writeProvenance } from './verification_provenance.mjs';
+
 const USAGE = 'usage: run_integration_shards.mjs --project <csproj> --shards <count> '
   + '[--shard <index>] --results-directory <dir> --coverage-settings <file> [--weights <file>]';
 
@@ -232,19 +235,40 @@ async function main(argv) {
     const reportsRoot = path.resolve(options.resultsDirectory);
     fs.mkdirSync(reportsRoot, { recursive: true });
 
-    const runs = shards.map(({ index, shard }) => {
+    const planned = shards.map(({ index, shard }) => {
+      const classes = new Set(shard.classes);
+      const expectedTests = tests.filter((name) => classes.has(classOfTestName(name)));
+      if (expectedTests.length !== shard.testCount) {
+        throw new Error('A shard planned inventory does not match discovery.');
+      }
       const shardDirectory = path.join(reportsRoot, `integration-shard-${index}`);
       fs.rmSync(shardDirectory, { recursive: true, force: true });
       fs.mkdirSync(shardDirectory, { recursive: true });
+      writeProvenance(shardDirectory, {
+        kind: 'integration',
+        shard: index,
+        shards: options.shards,
+      });
+      fs.writeFileSync(path.join(shardDirectory, 'inventory.json'),
+        JSON.stringify({ tests: expectedTests }, null, 2) + '\n', 'utf8');
       const args = shardArguments(options, shard, shardDirectory);
-      return runShard(index, shard, args);
+      return { index, shard, shardDirectory, expectedTests, args };
     });
+    const runs = planned.map((entry) => runShard(entry.index, entry.shard, entry.args));
     const results = await Promise.all(runs);
     const failed = results.filter((result) => result.code !== 0);
     if (failed.length > 0) {
       const indexes = failed.map((result) => result.index).join(', ');
       console.error(`Integration shards failed: ${indexes}`);
       return 1;
+    }
+    for (const entry of planned) {
+      try {
+        const report = readTrx(path.join(entry.shardDirectory, 'signacore-integration.trx'));
+        assertInventoryMatches(report, entry.expectedTests);
+      } catch {
+        throw new Error('A shard report does not match the discovered test inventory.');
+      }
     }
     const executedTests = shards.reduce((sum, entry) => sum + entry.shard.testCount, 0);
     console.log(`Integration shards completed: ${shards.length} processes, ${executedTests} tests.`);

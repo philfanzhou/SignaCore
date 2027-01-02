@@ -16,6 +16,8 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 import { classOfTestName, parseDiscoveredTests } from './run_integration_shards.mjs';
+import { assertInventoryMatches, readTrx } from './verify_integration_shards.mjs';
+import { writeProvenance } from './verification_provenance.mjs';
 
 const USAGE = 'usage: run_database_contract_shards.mjs --project <csproj> --shards <count> '
   + '[--shard <index>] --results-directory <dir> [--weights <file>]';
@@ -23,15 +25,20 @@ const USAGE = 'usage: run_database_contract_shards.mjs --project <csproj> --shar
 const DEFAULT_WEIGHTS = fileURLToPath(new URL('./database-contract-shard-weights.json', import.meta.url));
 const FALLBACK_WEIGHT_PER_TEST = 1000;
 
-// This job owns every test gated on RUN_SIGNACORE_DATABASE_CONTRACTS: a gated class that no
-// selector matches silently loses its PostgreSQL coverage to the local-only skip. Most gated
-// classes match the DatabaseContractTests suffix; the key ring, adoption and migration-gate
-// suites keep their own names, so they are listed explicitly alongside that suffix.
+// This job owns every test gated on RUN_SIGNACORE_DATABASE_CONTRACTS. Selection keeps the
+// historical filter semantics, but gated classes without the DatabaseContractTests suffix are
+// listed explicitly: a class no selector matches loses its PostgreSQL coverage to the ordinary
+// job's skip. The aggregate cross-task coverage gate fails closed when any ordinary skipped test
+// has no matching passed report identity here or in another specialist job, so a future gated
+// class with an unexpected name cannot silently escape this matrix.
 export const SELECTION_TOKENS = Object.freeze([
   'DatabaseContractTests',
   'ServiceMantleInstallationAdoptionTests',
   'ServiceMantleMigrationGateTests',
   'ManagementKeyRingPostgreSqlContractTests',
+  'StartupPostgreSqlTargetPreparationTests',
+  'MigrationRecoveryAcceptanceTests',
+  'SystemSettingsRetirementTests',
 ]);
 
 export function methodFullyQualifiedName(testName) {
@@ -338,8 +345,15 @@ async function main(argv) {
       const shardDirectory = path.join(reportsRoot, `database-contract-shard-${shard.index}`);
       fs.rmSync(shardDirectory, { recursive: true, force: true });
       fs.mkdirSync(shardDirectory, { recursive: true });
+      writeProvenance(shardDirectory, {
+        kind: 'database-contract',
+        shard: shard.index,
+        shards: options.shards,
+      });
+      fs.writeFileSync(path.join(shardDirectory, 'inventory.json'),
+        JSON.stringify({ tests: shard.tests }, null, 2) + '\n', 'utf8');
       const args = shardArguments(options, shard, shardDirectory);
-      return { shard, args };
+      return { shard, shardDirectory, args };
     });
     const results = await Promise.all(runs.map((run) => runShard(run.shard, run.args)));
     const failed = results.filter((result) => result.code !== 0);
@@ -347,6 +361,17 @@ async function main(argv) {
       const indexes = failed.map((result) => result.index).join(', ');
       console.error(`Database contract shards failed: ${indexes}`);
       return 1;
+    }
+    for (const run of runs) {
+      try {
+        const report = readTrx(path.join(run.shardDirectory, 'signacore-database-contracts.trx'));
+        assertInventoryMatches(report, run.shard.tests);
+        if (report.skipped !== 0 || report.rows.some((row) => row.outcome !== 'Passed')) {
+          throw new Error();
+        }
+      } catch {
+        throw new Error('A shard report did not match the planned all-passing test inventory.');
+      }
     }
     const executedTests = shards.reduce((sum, shard) => sum + shard.testCount, 0);
     console.log(`Database contract shards completed: ${shards.length} processes, ${executedTests} tests.`);

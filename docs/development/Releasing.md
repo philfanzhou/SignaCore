@@ -17,7 +17,10 @@ publishing.
 
 3. Watch the **CI** workflow and verify that the GitHub Release records the published image digest.
 
-A push to `main` runs the verification jobs. Publishing runs on release tags.
+A push to `main` runs the verification jobs. Publishing runs on release tags. The browser and
+Consul acceptance jobs are prerequisites of `Build & Test`, so the existing aggregate check blocks
+merges when either real-environment verification fails; branch-protection settings remain managed
+outside the repository.
 
 ## Version rules
 
@@ -31,9 +34,10 @@ A push to `main` runs the verification jobs. Publishing runs on release tags.
 
 | Job | Verification |
 | --- | --- |
-| `build-test` | The solution builds, unit and integration tests pass, and the container image passes scanning and smoke tests. |
-| `database-contracts` | The PostgreSQL/SQLite contract matrix passes. |
-| `publish-container` | Builds the image for AMD64 and ARM64, publishes it to GHCR, and records its digest. |
+| `build-test` | Static checks, unit tests, integration shards, real browser acceptance, real Consul acceptance, container image scanning and smoke tests, and identity-based cross-task skipped-test coverage all pass. |
+| `database-contracts` | The PostgreSQL/SQLite contract matrix passes with matching artifact provenance. |
+| `consul-acceptance` | The real Consul agent acceptance cases pass with matching artifact provenance. |
+| `publish-container` | Waits for `build-test`, `database-contracts` and `consul-acceptance`; builds the image for AMD64 and ARM64, publishes it to GHCR, and records its digest. |
 
 The publish job reads and writes a shared BuildKit cache at
 `ghcr.io/philfanzhou/signacore:buildcache`. An Actions cache is scoped to one ref, so a release
