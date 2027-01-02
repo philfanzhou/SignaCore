@@ -28,25 +28,54 @@ In CI, the `integration_tests` matrix restores and builds the integration test p
 six concurrent jobs, then runs one `dotnet test --no-build` shard per job. Each shard is filtered
 to a subset of test classes balanced by the recorded per-class durations in
 [`integration-test-weights.json`](../../.github/scripts/integration-test-weights.json) and writes
-its own TRX and Cobertura report under `reports/integration-shard-N/`. The weights keep long
-classes such as `OidcMultiInstanceAcceptanceTests` from concentrating wall time in one shard;
-classes without a recorded weight fall back to a fixed per-test estimate. Refresh the weights from
-a passing main CI run when test classes are added, removed or materially changed. Separate
-processes isolate the process-wide SQLite pool clear without changing the test collection,
+its own TRX, Cobertura and discovery inventory reports under `reports/integration-shard-N/`. The
+weights keep long classes such as `OidcMultiInstanceAcceptanceTests` from concentrating wall time
+in one shard; classes without a recorded weight fall back to a fixed per-test estimate. Refresh the
+weights from a passing main CI run when test classes are added, removed or materially changed.
+Separate processes isolate the process-wide SQLite pool clear without changing the test collection,
 assertions or semantics. The Node standard-library runner
 [`run_integration_shards.mjs`](../../.github/scripts/run_integration_shards.mjs) discovers the test
-classes from the built test project and runs either all shards or the single `--shard N` requested
-by the matrix job; the `build-test` aggregation job downloads the shard artifacts and
-[`verify_integration_shards.mjs`](../../.github/scripts/verify_integration_shards.mjs) checks that
-every shard produced a passing TRX and coverage file, that no test name is duplicated across
-shards, and that the summed total/executed/skipped counts match the checked-in baseline
-(1572/1332/240). Any change to that inventory must update the baseline in the same PR after
-reviewing why it changed. Run the synthetic self-tests with:
+classes from the built test project, records `provenance.json` (commit and workflow run) plus
+`inventory.json` (the discovered test identities), and runs either all shards or the single
+`--shard N` requested by the matrix job. After each shard exits, the runner requires the TRX test
+identities to match the discovered inventory exactly, so a missing, replaced or newly added test
+cannot disappear through a numeric baseline change.
+
+The `build-test` aggregation job downloads the six integration shard artifacts plus the database
+contract, Consul acceptance and browser acceptance artifacts. It runs
+[`verify_integration_shards.mjs`](../../.github/scripts/verify_integration_shards.mjs), which
+checks that every ordinary shard has a passing TRX, a Cobertura report and provenance matching the
+current commit and run, that the TRX matches its discovery inventory, that no class+test identity
+is duplicated, and that the summed total/executed/skipped counts match the checked-in baseline
+(1579/1338/241). It then validates every specialist report from its TRX content and provenance:
+all database-contract shards must match their inventories and contain only passed tests, and the
+Consul and browser artifacts must each contain exactly one passing TRX. Finally, every test
+skipped in the ordinary shards must have a passed record with the same class+test identity in a
+specialist report or the job fails. This is the authoritative cross-task coverage check: changing
+only `--expected-skipped` or another baseline count cannot hide a skipped test without real
+specialist pass evidence. Any legitimate inventory change must still update the baseline in the
+same PR after reviewing why it changed. Run the synthetic self-tests with:
 
 ```bash
 node --test .github/scripts/test_integration_shards.test.mjs
 node --test .github/scripts/test_database_contract_shards.test.mjs
 ```
+
+### Real browser and Consul acceptance
+
+The `Real Browser Acceptance` job runs
+`HttpIdentityCookieProfileTests.RealChromium_PasswordSsoRestartLogoutCancelAndSecurityFailures`
+on Ubuntu with `SIGNACORE_BROWSER_NODE` and `SIGNACORE_PLAYWRIGHT_MODULE` set. It installs pinned
+`playwright@1.66.1` and Chromium in runner temp without adding an npm dependency to SignaCore,
+builds the integration test project, runs only the real Chromium case with TRX output, asserts
+that exactly one case passed, records provenance and uploads `browser-acceptance-results`.
+
+The `Real Consul Acceptance` job runs all ten `ConsulRealAgentAcceptanceTests` cases against the
+pinned real Consul agent, asserts that all ten passed, records provenance and uploads
+`consul-acceptance-results`. `Build & Test` needs and enforces both specialist jobs and the
+database contract shards; `Publish GHCR Image` waits for `build-test`, `database-contracts` and
+`consul-acceptance`. Repository-side gate wiring makes these jobs prerequisites of `Build & Test`
+and release publishing; branch-protection rules are managed outside the repository.
 
 Server database contract tests use environment-supplied connection strings. CI runs the supported
 provider matrix and uploads test results. Every job that sets up the .NET SDK enables
@@ -57,31 +86,38 @@ provider matrix and uploads test results. Every job that sets up the .NET SDK en
 
 The `Database Contract Matrix` check runs for pull requests targeting `main` and pushes to `main`,
 in parallel with `Build & Test`. `Protect main` requires this exact check name, and release
-publishing still waits for both jobs. It is an aggregation gate over six parallel
+publishing waits for both aggregate gates plus the Consul acceptance job. It is an aggregation gate over six parallel
 `Database contract shard N` jobs; each shard job has a **20-minute hard timeout**, enables
 PostgreSQL contracts with `RUN_SIGNACORE_DATABASE_CONTRACTS=true`, and runs one shard through
 [`run_database_contract_shards.mjs`](../../.github/scripts/run_database_contract_shards.mjs). The
 script keeps the historical selection filter — `DatabaseContractTests` plus the
-installation-adoption, migration-gate and key-ring contract tests — discovers the built test
-project, and balances selected test units across the six `reports/database-contract-shard-N/`
-report directories using the recorded class and method durations in
+installation-adoption, migration-gate, key-ring, startup PostgreSQL target-preparation, migration
+recovery and system-settings retirement suites — discovers the built test project, and balances
+selected test units across the six `reports/database-contract-shard-N/` report directories using
+the recorded class and method durations in
 [`database-contract-shard-weights.json`](../../.github/scripts/database-contract-shard-weights.json).
 Classes listed under `splitClasses` in that file become method-level units so a long class cannot
 set the wall time of one shard; classes or methods without a recorded weight fall back to a
 per-test estimate. Refresh the weights from a passing main CI run when tests are added, removed or
 materially changed. A fully selected class uses a class filter; a partially selected class uses
-one method filter per selected method. Before execution each shard verifies its filter against
-the discovered inventory.
+one method filter per selected method. Each shard writes provenance and inventory before
+execution, verifies its filter against the discovered inventory before execution, and requires
+the resulting TRX to match that inventory with zero skipped or failed tests afterward. The
+`Build & Test` cross-task gate additionally fails if any ordinary skipped test lacks a passed
+identity here, which prevents a new gated class with an unexpected name from silently losing
+coverage.
 
 The aggregation job downloads the six shard artifacts and runs the Python standard-library
-[result validator](../../.github/scripts/verify_oidc_matrix.py) with `--shards 6`. The validator
-requires exactly one readable `signacore-database-contracts.trx` report in each
-`reports/database-contract-shard-N/` directory and no other reports under `reports/`. It checks
-result/definition correspondence, unique result IDs, successful run summaries and consistent
-execution counters for every shard, rejects duplicate test names across shards, and merges the
-results before checking the OIDC inventory. Every reported test must pass. Missing, duplicate,
-malformed or incomplete reports fail the job. Without `--shards` the validator keeps the
-single-report `reports/` mode used by local verification.
+[result validator](../../.github/scripts/verify_oidc_matrix.py) with `--shards 6` and the
+current commit and run id (`--expected-commit`, `--expected-run-id`). The validator requires
+exactly one readable `signacore-database-contracts.trx` report in each
+`reports/database-contract-shard-N/` directory and no other reports under `reports/`, and checks
+each shard's `provenance.json` matches the current commit, run id, kind, shard index and shard
+count. It checks result/definition correspondence, unique result IDs, successful run summaries
+and consistent execution counters for every shard, rejects duplicate test names across shards,
+and merges the results before checking the OIDC inventory. Every reported test must pass.
+Missing, stale, duplicate, malformed or incomplete reports fail the job. Without `--shards` the
+validator keeps the single-report `reports/` mode used by local verification.
 
 The merged report must also contain exactly the checked-in
 [OIDC case inventory](../../.github/scripts/oidc-matrix-cases.json), including theory arguments:

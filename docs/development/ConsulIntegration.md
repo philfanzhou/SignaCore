@@ -122,9 +122,13 @@ On Linux with Docker, run:
 RUN_SIGNACORE_CONSUL_TESTS=true dotnet test tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj -c Release --filter FullyQualifiedName~ConsulRealAgentAcceptanceTests
 ```
 
-The PR/main `Real Consul Acceptance` job pre-pulls the digest pinned in the fixture and runs
-all cases; a missing Docker daemon or agent fails an enabled run. Ordinary runs explicitly skip
-the six agent cases and still execute the four canary scanner self-checks.
+The PR/main `Real Consul Acceptance` job pre-pulls the digest pinned in the fixture, runs all
+cases, records artifact provenance and uploads the TRX; a missing Docker daemon or agent fails an
+enabled run. `Build & Test` needs and enforces this job, and release publishing waits for it. The
+aggregate cross-task gate requires each of the six ordinary skipped agent cases to match a passed
+class+test identity in the acceptance TRX, so a skipped case is not treated as covered unless the
+real agent run passed. Ordinary runs explicitly skip the six agent cases and still execute the
+four canary scanner self-checks.
 
 Two real Program hosts use Kestrel on separate loopback ports and one installed SQLite database.
 An isolated Consul agent uses Linux host networking with random HTTP/serf/server ports and no

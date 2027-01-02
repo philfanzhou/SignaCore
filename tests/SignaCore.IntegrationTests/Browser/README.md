@@ -28,3 +28,21 @@ cancel, malformed state/nonce/challenge, and checks the canonical error and no-c
 Only fixed stage/result markers leave the runner. It never prints credentials, OTPs, tokens,
 Cookies, URLs, queries or response bodies. Browser acceptance is skipped when the explicit runtime
 variable is absent; report the separate real-browser run rather than treating that skip as proof.
+
+## CI execution
+
+The `Real Browser Acceptance` CI job installs pinned `playwright@1.66.1` and Chromium into runner
+temporary storage (no npm dependency is added to SignaCore), sets `SIGNACORE_BROWSER_NODE` and
+`SIGNACORE_PLAYWRIGHT_MODULE`, builds the integration test project and runs:
+
+```sh
+dotnet test tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj \
+  --configuration Release --no-build --no-restore \
+  --filter 'FullyQualifiedName~HttpIdentityCookieProfileTests.RealChromium' \
+  --report-xunit-trx --report-xunit-trx-filename browser-acceptance.trx \
+  --results-directory reports
+```
+
+The job asserts the TRX contains exactly one passed case, records provenance and uploads
+`browser-acceptance-results`. `Build & Test` consumes that artifact in the cross-task coverage
+gate, so the ordinary job skip is accepted only when this real-browser identity passed.

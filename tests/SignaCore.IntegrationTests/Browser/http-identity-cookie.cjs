@@ -54,7 +54,7 @@ function backchannel(path,fields) {
   const form=async()=>{const response=await page.goto(authorize());process.stdout.write('STEP_FORM_STATUS_'+response.status()+'\n');assert.equal(response.status(),200);const content=await page.content();process.stdout.write(content.includes('id="username"')?'STEP_BODY_LOGIN\n':content.includes('Setup')?'STEP_BODY_SETUP\n':'STEP_BODY_OTHER\n');await page.locator('#username').waitFor();};
   process.stdout.write('STEP_FORM\n'); await form();
   let cookies=await context.cookies(origin);
-  const csrf=cookies.find(c=>c.name==='signacore_http_test_login_csrf');
+  const csrf=cookies.find(c=>c.name==='signacore_http_login_csrf');
   assert.ok(csrf && csrf.httpOnly && !csrf.secure && csrf.sameSite==='Strict' && csrf.path==='/');
   assert.ok(!cookies.some(c=>c.name.startsWith('__Host-')));
   process.stdout.write('STEP_SMS\n');
@@ -67,7 +67,7 @@ function backchannel(path,fields) {
   const smsCode=new URL(page.url()).searchParams.get('code');assert.ok(smsCode);
   const sms=await backchannel('/oauth2/token',{grant_type:'authorization_code',code:smsCode,redirect_uri:callback,code_verifier:verifier});assert.equal(sms.status,200);
   const smsClaims=JSON.parse(Buffer.from(sms.body.id_token.split('.')[1],'base64url').toString());assert.deepEqual(smsClaims.amr,['sms']);assert.ok(smsClaims.nonce);
-  const invalidHint=await backchannel('/oauth2/logout/requests',{id_token_hint:'invalid-id-token'});assert.equal(invalidHint.status,400);assert.ok((await context.cookies(origin)).some(c=>c.name==='signacore_http_test_identity'));
+  const invalidHint=await backchannel('/oauth2/logout/requests',{id_token_hint:'invalid-id-token'});assert.equal(invalidHint.status,400);assert.ok((await context.cookies(origin)).some(c=>c.name==='signacore_http_identity'));
   const smsLogout=await backchannel('/oauth2/logout/requests',{id_token_hint:sms.body.id_token});assert.equal(smsLogout.status,200);
   assert.equal((await page.goto(origin+smsLogout.body.logout_uri)).status(),200);
   await form();
@@ -83,13 +83,13 @@ function backchannel(path,fields) {
   await page.locator('button[value="login"]').click(); await page.waitForURL('https://bff.success.test/**',{timeout:5000});
   code=new URL(page.url()).searchParams.get('code');
   const second=await backchannel('/oauth2/token',{grant_type:'authorization_code',code,redirect_uri:callback,code_verifier:verifier});assert.equal(second.status,200);
-  cookies=await context.cookies(origin);const identity=cookies.find(c=>c.name==='signacore_http_test_identity');
+  cookies=await context.cookies(origin);const identity=cookies.find(c=>c.name==='signacore_http_identity');
   assert.ok(identity && identity.httpOnly && !identity.secure && identity.sameSite==='Lax' && identity.path==='/');
   await page.goto(authorize());await page.waitForURL('https://bff.success.test/**',{timeout:5000}); assert.ok(new URL(page.url()).searchParams.get('code'));
   process.stdout.write('STEP_RESTART\n'); await restart(); await page.goto(authorize());await page.waitForURL('https://bff.success.test/**',{timeout:5000});assert.ok(new URL(page.url()).searchParams.get('code'));
   process.stdout.write('STEP_LOGOUT\n'); const logout=await backchannel('/oauth2/logout/requests',{id_token_hint:second.body.id_token});assert.equal(logout.status,200);
   const response=await page.goto(origin+logout.body.logout_uri);assert.equal(response.status(),200);
-  cookies=await context.cookies(origin);assert.ok(!cookies.some(c=>['signacore_http_test_identity','signacore_http_test_login_csrf'].includes(c.name)));
+  cookies=await context.cookies(origin);assert.ok(!cookies.some(c=>['signacore_http_identity','signacore_http_login_csrf'].includes(c.name)));
   const repeated=await page.goto(origin+logout.body.logout_uri);assert.equal(repeated.status(),400);
   await form();
   process.stdout.write('STEP_CSRF\n');
@@ -97,7 +97,7 @@ function backchannel(path,fields) {
   await page.locator('input[name="__RequestVerificationToken"]').evaluateAll(nodes=>nodes.forEach(n=>n.value='invalid-csrf-value'));
   await page.locator('#username').fill(process.env.SIGNACORE_BROWSER_USERNAME);await page.locator('#password').fill(process.env.SIGNACORE_BROWSER_PASSWORD);
   const rejected=page.waitForResponse(r=>r.url()===origin+'/oauth2/login');await page.locator('button[value="login"]').click();assert.equal((await rejected).status(),400);
-  assert.ok(!(await context.cookies(origin)).some(c=>c.name==='signacore_http_test_identity'));
+  assert.ok(!(await context.cookies(origin)).some(c=>c.name==='signacore_http_identity'));
   await form(); await page.locator('button[value="cancel"]').click();await page.waitForURL('https://bff.success.test/**',{timeout:5000});assert.equal(new URL(page.url()).searchParams.get('error'),'access_denied');
   process.stdout.write('STEP_INVALID_INPUTS\n'); for(const fields of [{state:'bad'},{nonce:'bad'},{code_challenge:'bad'}]){const r=await page.goto(authorize(fields));assert.equal(r.status(),200);const error=new URL(page.url());assert.equal(error.searchParams.get('error'),'invalid_request');assert.equal(error.searchParams.get('code'),null);}
   process.stdout.write('PASS_BROWSER_COOKIE_TRANSPORT\n');

@@ -179,6 +179,76 @@ jobs:
           path: reports/integration-shard-${{ matrix.shard }}/
           if-no-files-found: error
 
+  browser_acceptance:
+    name: Real Browser Acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            Directory.Packages.props
+            global.json
+            **/*.csproj
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: Install pinned Playwright Chromium
+        # Test-only browser tooling is installed in runner temp; SignaCore adds no npm dependency.
+        run: |
+          PLAYWRIGHT_ROOT="$RUNNER_TEMP/signacore-playwright"
+          mkdir -p "$PLAYWRIGHT_ROOT"
+          npm install --prefix "$PLAYWRIGHT_ROOT" --no-save --no-package-lock --no-audit --no-fund playwright@1.66.1
+          "$PLAYWRIGHT_ROOT/node_modules/.bin/playwright" install --with-deps chromium
+          {
+            echo "SIGNACORE_BROWSER_NODE=$(command -v node)"
+            echo "SIGNACORE_PLAYWRIGHT_MODULE=$PLAYWRIGHT_ROOT/node_modules/playwright"
+          } >> "$GITHUB_ENV"
+
+      - name: Restore and build integration tests
+        run: |
+          dotnet restore tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj
+          dotnet build tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj --configuration Release --no-restore
+
+      - name: Run real Chromium acceptance
+        run: |
+          dotnet test tests/SignaCore.IntegrationTests/SignaCore.IntegrationTests.csproj \
+            --configuration Release --no-build --no-restore \
+            --filter 'FullyQualifiedName~HttpIdentityCookieProfileTests.RealChromium' \
+            --report-xunit-trx \
+            --report-xunit-trx-filename browser-acceptance.trx \
+            --results-directory reports
+
+      - name: Verify browser acceptance result
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          reports = list(Path('reports').rglob('browser-acceptance.trx'))
+          assert len(reports) == 1, 'Expected exactly one browser acceptance TRX'
+          ns = {'t': 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010'}
+          results = ET.parse(reports[0]).getroot().findall('t:Results/t:UnitTestResult', ns)
+          assert len(results) == 1, 'Expected exactly one real browser acceptance case'
+          assert results[0].get('outcome') == 'Passed', 'Real browser acceptance did not pass or was skipped'
+          PY
+
+      - name: Record verification provenance
+        run: node .github/scripts/verification_provenance.mjs write reports browser-acceptance
+
+      - name: Upload browser acceptance results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: browser-acceptance-results
+          path: reports/
+          if-no-files-found: error
+
   image_smoke:
     name: Container image smoke
     runs-on: ubuntu-latest
@@ -615,7 +685,7 @@ jobs:
   build-test:
     name: Build & Test
     if: ${{ always() }}
-    needs: [frontend_checks, unit_tests, integration_tests, image_smoke]
+    needs: [frontend_checks, unit_tests, integration_tests, image_smoke, database_contract_shards, consul-acceptance, browser_acceptance]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -632,10 +702,41 @@ jobs:
           pattern: integration-shard-*
           path: reports
 
-      - name: Verify integration shard results
+      - name: Download database contract shard results
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: database-contract-shard-*
+          path: special-reports
+
+      - name: Download Consul acceptance results
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: consul-acceptance-results
+          path: special-reports/consul-acceptance-results
+
+      - name: Download browser acceptance results
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: browser-acceptance-results
+          path: special-reports/browser-acceptance-results
+
+      - name: Verify integration and cross-task coverage
         if: ${{ !cancelled() }}
         run: |
-          node .github/scripts/verify_integration_shards.mjs reports --shards 6 --expected-total 1579 --expected-executed 1338 --expected-skipped 241
+          node .github/scripts/verify_integration_shards.mjs reports \
+            --shards 6 \
+            --expected-total 1579 \
+            --expected-executed 1338 \
+            --expected-skipped 241 \
+            --database-reports special-reports \
+            --database-shards 6 \
+            --consul-report special-reports/consul-acceptance-results/consul-acceptance.trx \
+            --browser-report special-reports/browser-acceptance-results/browser-acceptance.trx \
+            --expected-commit "$GITHUB_SHA" \
+            --expected-run-id "$GITHUB_RUN_ID"
 
       - name: Enforce required job results
         if: ${{ always() }}
@@ -644,12 +745,18 @@ jobs:
           UNIT_TESTS_RESULT: ${{ needs.unit_tests.result }}
           INTEGRATION_TESTS_RESULT: ${{ needs.integration_tests.result }}
           IMAGE_SMOKE_RESULT: ${{ needs.image_smoke.result }}
+          DATABASE_CONTRACT_SHARDS_RESULT: ${{ needs.database_contract_shards.result }}
+          CONSUL_ACCEPTANCE_RESULT: ${{ needs.consul-acceptance.result }}
+          BROWSER_ACCEPTANCE_RESULT: ${{ needs.browser_acceptance.result }}
         run: |
           status=0
           [ "$FRONTEND_CHECKS_RESULT" = "success" ] || { echo "frontend-checks result: $FRONTEND_CHECKS_RESULT" >&2; status=1; }
           [ "$UNIT_TESTS_RESULT" = "success" ] || { echo "unit-tests result: $UNIT_TESTS_RESULT" >&2; status=1; }
           [ "$INTEGRATION_TESTS_RESULT" = "success" ] || { echo "integration-tests result: $INTEGRATION_TESTS_RESULT" >&2; status=1; }
           [ "$IMAGE_SMOKE_RESULT" = "success" ] || { echo "image-smoke result: $IMAGE_SMOKE_RESULT" >&2; status=1; }
+          [ "$DATABASE_CONTRACT_SHARDS_RESULT" = "success" ] || { echo "database-contract-shards result: $DATABASE_CONTRACT_SHARDS_RESULT" >&2; status=1; }
+          [ "$CONSUL_ACCEPTANCE_RESULT" = "success" ] || { echo "consul-acceptance result: $CONSUL_ACCEPTANCE_RESULT" >&2; status=1; }
+          [ "$BROWSER_ACCEPTANCE_RESULT" = "success" ] || { echo "browser-acceptance result: $BROWSER_ACCEPTANCE_RESULT" >&2; status=1; }
           exit "$status"
 
   consul-acceptance:
@@ -669,6 +776,10 @@ jobs:
             Directory.Packages.props
             global.json
             **/*.csproj
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
       - name: Pre-pull pinned Consul agent
         run: .github/scripts/docker-pull.sh "$CONSUL_TEST_IMAGE"
       - name: Real agent lifecycle acceptance
@@ -687,6 +798,8 @@ jobs:
           assert len(results) == 10, 'Expected all ten Consul acceptance cases'
           assert all(r.attrib.get('outcome') == 'Passed' for r in results), 'Consul acceptance failed or skipped'
           PYTHON
+      - name: Record verification provenance
+        run: node .github/scripts/verification_provenance.mjs write reports consul-acceptance
       - name: Upload acceptance results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -762,7 +875,7 @@ jobs:
 
       - name: Verify OIDC matrix results
         if: ${{ !cancelled() }}
-        run: python3 .github/scripts/verify_oidc_matrix.py reports --shards 6
+        run: python3 .github/scripts/verify_oidc_matrix.py reports --shards 6 --expected-commit "$GITHUB_SHA" --expected-run-id "$GITHUB_RUN_ID"
 
       - name: Enforce shard results
         if: ${{ always() }}
@@ -779,7 +892,7 @@ jobs:
   publish-container:
     name: Publish GHCR Image
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    needs: [build-test, database-contracts]
+    needs: [build-test, database-contracts, consul-acceptance]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

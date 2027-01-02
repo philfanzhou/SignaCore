@@ -13,6 +13,8 @@ import verify_oidc_matrix as gate
 
 
 CANARY = "synthetic-value-must-not-reach-validator-output"
+COMMIT = "a" * 40
+RUN_ID = "1234567890"
 
 
 def element(parent, tag, **attributes):
@@ -156,11 +158,17 @@ class MatrixGateTests(unittest.TestCase):
         self.assertNotIn("Traceback", result.stdout + result.stderr)
         return result
 
-    def write_shard_report(self, index, cases):
+    def write_shard_report(self, index, cases, shards=4, provenance=None):
         directory = self.directory / f"database-contract-shard-{index}"
         directory.mkdir(parents=True, exist_ok=True)
         ET.ElementTree(report(cases)).write(
             directory / gate.REPORT, encoding="utf-8", xml_declaration=True)
+        data = {"schema": 1, "kind": "database-contract", "commit": COMMIT,
+                "runId": RUN_ID, "shard": index, "shards": shards}
+        if isinstance(provenance, dict):
+            data.update(provenance)
+        (directory / gate.PROVENANCE).write_text(
+            json.dumps(data), encoding="utf-8")
 
     @staticmethod
     def shard_cases():
@@ -175,7 +183,7 @@ class MatrixGateTests(unittest.TestCase):
 
     def write_shards(self, cases_per_shard):
         for index, cases in enumerate(cases_per_shard, start=1):
-            self.write_shard_report(index, cases)
+            self.write_shard_report(index, cases, shards=len(cases_per_shard))
 
     def test_sharded_reports_pass_when_inventory_is_complete(self):
         self.write_shards(self.shard_cases())
@@ -225,6 +233,48 @@ class MatrixGateTests(unittest.TestCase):
         path.write_text("<" + CANARY)
         self.assertNotEqual(
             self.run_validator(str(self.directory), "--shards", "4").returncode, 0)
+
+    def test_shard_provenance_is_required_and_matches_run(self):
+        cases = self.shard_cases()
+        self.write_shards(cases)
+        passing = self.run_validator(str(self.directory), "--shards", "4",
+                                     "--expected-commit", COMMIT, "--expected-run-id", RUN_ID)
+        self.assertEqual(passing.returncode, 0, passing.stdout + passing.stderr)
+        for label, index, overrides in (
+            ("wrong-commit", 2, {"commit": "old-commit"}),
+            ("wrong-run", 3, {"runId": "old-run"}),
+            ("wrong-kind", 4, {"kind": "integration"}),
+            ("wrong-shard", 1, {"shard": 9}),
+            ("wrong-shards", 2, {"shards": 9}),
+            ("missing-commit", 3, {"commit": ""}),
+        ):
+            with self.subTest(label=label):
+                self.write_shard_report(index, cases[index - 1], shards=4, provenance=overrides)
+                result = self.run_validator(str(self.directory), "--shards", "4",
+                                            "--expected-commit", COMMIT, "--expected-run-id", RUN_ID)
+                self.assertNotEqual(result.returncode, 0)
+                self.write_shard_report(index, cases[index - 1], shards=4)
+        self.assertNotEqual(
+            self.run_validator(str(self.directory), "--shards", "4",
+                               "--expected-commit", "b" * 40, "--expected-run-id", RUN_ID).returncode, 0)
+        self.assertNotEqual(
+            self.run_validator(str(self.directory), "--shards", "4",
+                               "--expected-commit", COMMIT).returncode, 0)
+        (self.directory / "database-contract-shard-2" / gate.PROVENANCE).unlink()
+        self.assertNotEqual(
+            self.run_validator(str(self.directory), "--shards", "4").returncode, 0)
+
+    def test_local_shard_provenance_allows_empty_commit_only_without_expected_flags(self):
+        cases = self.shard_cases()
+        self.write_shards(cases)
+        self.write_shard_report(1, cases[0], shards=4,
+                                provenance={"commit": None, "runId": None})
+        self.assertEqual(
+            self.run_validator(str(self.directory), "--shards", "4").returncode, 0)
+        self.assertNotEqual(
+            self.run_validator(str(self.directory), "--shards", "4",
+                               "--expected-commit", COMMIT,
+                               "--expected-run-id", RUN_ID).returncode, 0)
 
 
 if __name__ == "__main__":
