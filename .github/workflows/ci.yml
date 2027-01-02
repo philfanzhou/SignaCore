@@ -32,6 +32,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - name: 收集受版本控制的 Markdown 文件
+        run: git -c core.quotePath=false ls-files -- ':(icase)*.md' > "$RUNNER_TEMP/lychee-files.txt"
+
+      - name: 检查文档链接与标题锚点
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          lycheeVersion: v0.25.0
+          args: --offline --no-progress --include-fragments=anchor-only --files-from "$RUNNER_TEMP/lychee-files.txt"
+          output: ${{ runner.temp }}/lychee-report.md
+          token: ''
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
